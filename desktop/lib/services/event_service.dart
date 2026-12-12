@@ -1,73 +1,175 @@
-import 'package:socket_io_client/socket_io_client.dart' as IO;
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:desktop/services/base.dart';
 
+typedef SocketFactory = io.Socket Function(
+  String uri,
+  Map<String, dynamic> options,
+);
+
 class EventService {
-  late IO.Socket _socket;
+  final SocketFactory _socketFactory;
+  final Duration _pollInterval;
+
+  io.Socket? _socket;
   void Function(String)? _eventCallback;
+  void Function(bool connected)? _connectionCallback;
   String? _event;
+  bool _disposed = false;
+  int _pollGeneration = 0;
+
+  EventService({
+    SocketFactory? socketFactory,
+    Duration pollInterval = const Duration(milliseconds: 100),
+  })  : _socketFactory = socketFactory ?? ((uri, opts) => io.io(uri, opts)),
+        _pollInterval = pollInterval;
+
+  @visibleForTesting
+  int get pollGeneration => _pollGeneration;
 
   void initializeSocket(String namespace, String event) {
+    if (_disposed) {
+      return;
+    }
+
+    _disposeSocket();
     _event = event;
 
-    _socket = IO.io(
-      apiUrl('/$namespace'),
-      IO.OptionBuilder()
-          .setTransports(['websocket'])
-          .build(),
-    );
+    final options = io.OptionBuilder()
+        .setTransports(['websocket'])
+        .disableAutoConnect()
+        .enableForceNew()
+        .build();
 
-    _socket.onConnect((_) {
-      print('Connected to server at $namespace');
-      _requestEvent();
+    final socket = _socketFactory(apiUrl('/$namespace'), options);
+    _socket = socket;
+
+    socket.onConnect((_) {
+      if (_disposed) {
+        return;
+      }
+      if (kDebugMode) {
+        debugPrint('Connected to server at $namespace');
+      }
+      _connectionCallback?.call(true);
+      final generation = ++_pollGeneration;
+      _requestEvent(generation);
     });
 
-    _socket.on(event, (msg) {
-      print('Received $event response: $msg');
+    socket.onDisconnect((_) {
+      _pollGeneration++;
+      if (_disposed) {
+        return;
+      }
+      if (kDebugMode) {
+        debugPrint('Disconnected from server at $namespace');
+      }
+      _connectionCallback?.call(false);
+    });
+
+    socket.on(event, (msg) {
+      if (_disposed) {
+        return;
+      }
+      if (kDebugMode) {
+        debugPrint('Received $event response: $msg');
+      }
 
       try {
-        var responseData = msg is String ? jsonDecode(msg) : msg;
-        if (responseData is Map<String, dynamic> && responseData.containsKey('response')) {
-          var responseValue = responseData['response'];
-
-          if (_eventCallback != null) {
-            _eventCallback!(responseValue.toString());
+        final responseData = msg is String ? jsonDecode(msg) : msg;
+        if (responseData is Map && responseData.containsKey('response')) {
+          final responseValue = responseData['response'];
+          if (!_disposed && _eventCallback != null) {
+            _eventCallback!(
+              responseValue == null ? '-' : responseValue.toString(),
+            );
           }
-        } else {
-          print('Response data is not in the expected format: $responseData');
+        } else if (kDebugMode) {
+          debugPrint(
+            'Response data is not in the expected format: $responseData',
+          );
         }
       } catch (e) {
-        print('Error parsing $event response: $e');
+        if (kDebugMode) {
+          debugPrint('Error parsing $event response: $e');
+        }
       }
     });
 
-    _socket.onConnectError((err) {
-      print('Connection error: $err');
+    socket.onConnectError((err) {
+      if (kDebugMode) {
+        debugPrint('Connection error: $err');
+      }
     });
 
-    _socket.onError((err) {
-      print('Socket error: $err');
+    socket.onError((err) {
+      if (kDebugMode) {
+        debugPrint('Socket error: $err');
+      }
     });
   }
 
   void connect() {
-    _socket.connect();
+    if (_disposed) {
+      return;
+    }
+    final socket = _socket;
+    if (socket == null) {
+      return;
+    }
+    if (socket.connected) {
+      final generation = ++_pollGeneration;
+      _requestEvent(generation);
+    } else {
+      socket.connect();
+    }
   }
 
   void disconnect() {
-    _socket.disconnect();
+    _pollGeneration++;
+    _socket?.disconnect();
+  }
+
+  void dispose() {
+    _disposed = true;
+    _pollGeneration++;
+    _eventCallback = null;
+    _connectionCallback = null;
+    _disposeSocket();
+  }
+
+  void _disposeSocket() {
+    final socket = _socket;
+    _socket = null;
+    if (socket != null) {
+      socket.clearListeners();
+      socket.disconnect();
+      socket.dispose();
+    }
   }
 
   void onEventResponse(void Function(String) callback) {
     _eventCallback = callback;
   }
 
-  void _requestEvent() async {
-    while (_socket.connected) {
-      await Future.delayed(const Duration(milliseconds: 100));
+  void onConnectionStateChanged(void Function(bool connected) callback) {
+    _connectionCallback = callback;
+  }
+
+  Future<void> _requestEvent(int generation) async {
+    while (!_disposed &&
+        generation == _pollGeneration &&
+        (_socket?.connected ?? false)) {
+      await Future.delayed(_pollInterval);
+      if (_disposed ||
+          generation != _pollGeneration ||
+          !(_socket?.connected ?? false)) {
+        break;
+      }
       if (_event != null) {
-        _socket.emit(_event!, 'Requesting event data');
+        _socket?.emit(_event!, 'Requesting event data');
       }
     }
   }

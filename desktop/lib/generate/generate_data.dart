@@ -54,8 +54,8 @@ void main() async {
   for (File file in serviceFiles) {
     try {
       String output = processServiceFile(file);
-      print(output);
-      print('');
+      stdout.writeln(output);
+      stdout.writeln('');
     } catch (e) {
       stderr.writeln('Error processing ${file.path}: $e');
     }
