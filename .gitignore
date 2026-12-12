@@ -45,6 +45,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+test-results/
 .htmlcov/
 .tox/
 .coverage
