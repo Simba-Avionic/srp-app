@@ -4,7 +4,8 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 from proxy.app.dataclasses.fileloggerapp_dataclass import (StopOut, StartOut)
 from proxy.app.services.fileloggerapp import FileLoggerAppManager
-from api.common import process_method_result
+from api.common import process_method_result, ecu_offline_response, no_reply_response
+from proxy.app.method_errors import EcuOfflineError
 
 router = APIRouter(
     prefix="/fileloggerapp",
@@ -19,6 +20,10 @@ async def start(data: dict = Body(...)):
         params = data or {}
         method_result = await service_manager.Start(**params)
         return process_method_result(method_result, deserialization_class=StartOut)
+    except EcuOfflineError as e:
+        return ecu_offline_response(e)
+    except TimeoutError as e:
+        return no_reply_response(e)
     except Exception as e:
         logger.exception("Error in start handler: %s", e)
         return JSONResponse(
@@ -33,6 +38,10 @@ async def stop(data: dict = Body(...)):
         params = data or {}
         method_result = await service_manager.Stop(**params)
         return process_method_result(method_result, deserialization_class=StopOut)
+    except EcuOfflineError as e:
+        return ecu_offline_response(e)
+    except TimeoutError as e:
+        return no_reply_response(e)
     except Exception as e:
         logger.exception("Error in stop handler: %s", e)
         return JSONResponse(

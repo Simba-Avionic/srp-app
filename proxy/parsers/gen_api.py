@@ -57,7 +57,8 @@ from proxy.app.dataclasses.{manager_name}_dataclass import ("""
         imports_code = ""
 
     imports_code += f"from proxy.app.services.{manager_name} import {type(manager).__name__}\n"
-    imports_code += "from api.common import process_method_result\n\n"
+    imports_code += "from api.common import process_method_result, ecu_offline_response, no_reply_response\n"
+    imports_code += "from proxy.app.method_errors import EcuOfflineError\n\n"
 
     methods_code = ""
     for method_name in valid_methods:
@@ -70,6 +71,10 @@ async def {method_name.lower()}(data: dict = Body(...)):
         params = data or {{}}
         method_result = await service_manager.{method_name}(**params)
         return process_method_result(method_result, deserialization_class={deserialization_class})
+    except EcuOfflineError as e:
+        return ecu_offline_response(e)
+    except TimeoutError as e:
+        return no_reply_response(e)
     except Exception as e:
         logger.exception("Error in {method_name.lower()} handler: %s", e)
         return JSONResponse(
