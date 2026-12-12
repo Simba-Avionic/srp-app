@@ -75,7 +75,7 @@ class _MethodWidgetState extends State<MethodWidget> {
         return;
       }
       setState(() {
-        _result = 'Error';
+        _result = _errorLabel(e);
       });
     }
   }
@@ -89,6 +89,14 @@ class _MethodWidgetState extends State<MethodWidget> {
         borderRadius: BorderRadius.circular(20.0),
       ),
     );
+  }
+
+  static String _errorLabel(Object error) {
+    if (error is MethodRequestException) {
+      if (error.notSent) return 'Not sent (ECU offline)';
+      if (error.sentNotConfirmed) return 'Sent, not confirmed';
+    }
+    return 'Error';
   }
 
   Widget _buildResultText(String serviceLabel, String methodName) {

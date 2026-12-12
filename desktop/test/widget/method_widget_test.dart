@@ -523,5 +523,38 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'ABORT tells the operator whether the command was not sent (503) or sent but not confirmed (504)',
+      (tester) async {
+        var status = 503;
+        final client = MockClient((request) async {
+          return http.Response(json.encode({'error': 'x'}), status);
+        });
+
+        await tester.pumpWidget(wrap(
+          MethodWidget(
+            serviceName: 'EngineService',
+            namespace: 'engineservice',
+            methodName: 'SetMode',
+            methodId: 2,
+            inType: 'uint8',
+            httpClient: client,
+          ),
+        ));
+        final resultFinder = find.byKey(const Key('result-EngineService-SetMode'));
+        final abort = find.byKey(const Key('btn-EngineService-SetMode-abort'));
+        final shown = <String?>[];
+
+        for (final next in [503, 504, 500]) {
+          status = next;
+          await tester.tap(abort);
+          await tester.pumpAndSettle();
+          shown.add(tester.widget<Text>(resultFinder).data);
+        }
+
+        expect(shown, ['Not sent (ECU offline)', 'Sent, not confirmed', 'Error']);
+      },
+    );
   });
 }

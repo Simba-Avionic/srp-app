@@ -3,14 +3,28 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'base.dart';
 
+class MethodRequestException implements Exception {
+  final int statusCode;
+
+  const MethodRequestException(this.statusCode);
+
+  /// 503: the backend could not find the ECU and did not send the command.
+  bool get notSent => statusCode == 503;
+
+  /// 504: the command went out but the ECU did not confirm it.
+  bool get sentNotConfirmed => statusCode == 504;
+
+  @override
+  String toString() => 'Exception: Error: $statusCode';
+}
+
 class MethodService {
   @visibleForTesting
   static http.Client? httpClient;
 
-  /// Optional client-side HTTP timeout. Defaults to `null` (disabled) so the UI
-  /// never reports a premature client-only "Error" while the backend's unbounded
-  /// `find_service()` still holds and fires queued commands when an ECU returns.
-  /// Callers/tests may still pass an explicit `timeout` once backend timeouts exist.
+  /// Optional client-side HTTP timeout, off by default: the backend itself answers
+  /// 503 (not sent) or 504 (sent, not confirmed) within a few seconds, and a
+  /// client-only timeout could not tell the operator which of the two happened.
   @visibleForTesting
   static Duration? defaultTimeout;
 
@@ -57,7 +71,7 @@ class MethodService {
     }
 
     if (response.statusCode != 200) {
-      throw Exception('Error: ${response.statusCode}');
+      throw MethodRequestException(response.statusCode);
     }
 
     try {
