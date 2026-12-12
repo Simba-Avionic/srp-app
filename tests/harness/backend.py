@@ -23,6 +23,15 @@ _LIVE_PROCS: set[subprocess.Popen[bytes]] = set()
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _strip_ansi(text: str) -> str:
+    # loguru colours its output when it detects CI (CI + GITHUB_ACTIONS); the readiness
+    # and log-pattern checks must see plain text.
+    return _ANSI_ESCAPE_RE.sub("", text)
+
+
 def _default_python() -> str:
     return sys.executable
 
@@ -194,6 +203,9 @@ class SrpBackendProcess:
         return len(self._last_logs.encode("utf-8"))
 
     def read_logs(self, start_offset: int = 0) -> str:
+        return _strip_ansi(self._read_raw_logs(start_offset))
+
+    def _read_raw_logs(self, start_offset: int = 0) -> str:
         """Return captured uvicorn stdout/stderr logs starting at byte ``start_offset``."""
         if self.log_path.is_file():
             if start_offset <= 0:
