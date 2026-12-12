@@ -869,28 +869,10 @@ def offline_engine_stack(
 class TestOfflineEcuFaultInjection:
     """Fault injection when EngineService ECU is completely offline (--services EnvApp)."""
 
-    async def test_offline_ecu_rpc_currently_hangs_past_2s(
+    async def test_offline_ecu_should_fail_fast_with_503_not_sent(
         self, offline_engine_stack: LiveSomeIpStack
     ) -> None:
-        """Characterizes the infinite find_service() hang when EngineService is not offered."""
-        t0 = time.monotonic()
-        async with httpx.AsyncClient(
-            base_url=offline_engine_stack.base_url, timeout=2.2
-        ) as client:
-            with pytest.raises(httpx.ReadTimeout):
-                await client.post("/engineservice/setmode", json={"setmode": 64})
-        elapsed = time.monotonic() - t0
-        assert elapsed >= 2.0, f"Expected request to hang past 2s, returned in {elapsed:.2f}s"
-
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN SAFETY BUG: find_service() hangs indefinitely without timeout when ECU is offline",
-    )
-    async def test_offline_ecu_should_fail_fast_with_503_or_504(
-        self, offline_engine_stack: LiveSomeIpStack
-    ) -> None:
-        """Target rewrite contract: offline ECU RPC should fail fast with HTTP 503/504 within 5.5s."""
+        """Offline ECU RPC fails fast with HTTP 503 and reports that the command was not sent."""
         async with httpx.AsyncClient(
             base_url=offline_engine_stack.base_url, timeout=5.5
         ) as client:
@@ -903,7 +885,37 @@ class TestOfflineEcuFaultInjection:
             except httpx.ReadTimeout:
                 assert False, "Offline ECU RPC hung past 5.5s instead of failing fast with 503/504"
         _fail_if_auth_blocked(resp, "/engineservice/setmode")
-        assert resp.status_code in (503, 504)
+        assert resp.status_code == 503, resp.text
+        assert resp.json()["sent"] is False
+
+
+async def test_command_for_offline_ecu_is_never_sent_when_ecu_returns(
+    sim_factory: Any,
+    backend_factory: Any,
+) -> None:
+    """An ABORT rejected while the ECU was offline must not fire later when the ECU comes back."""
+    env_only = sim_factory(
+        scenario={"EnvApp": [{"event": "newTempEvent_1", "value": 200, "seconds_after_start": 0.2}]},
+        services=["EnvApp"],
+    )
+    backend = backend_factory()
+
+    async with httpx.AsyncClient(base_url=backend.base_url, timeout=10.0) as client:
+        resp = await client.post("/engineservice/setmode", json={"setmode": 64})
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["sent"] is False
+
+    env_only.stop()
+    engine = sim_factory(
+        scenario={"EngineService": [{"event": "CurrentMode", "value": 1, "seconds_after_start": 0.2}]},
+        services=["EngineService"],
+    )
+    # Long enough for SD to find the ECU (offers every 1s) and for any queued command to be flushed.
+    await _wait_for_engine_mode(backend.base_url, expected_mode=1)
+    await asyncio.sleep(2.0)
+
+    calls = [line for line in engine.read_logs().splitlines() if "EngineService.SetMode(" in line]
+    assert calls == [], f"Rejected command reached the ECU after it came back: {calls}"
 
 
 @pytest.fixture(scope="class")
