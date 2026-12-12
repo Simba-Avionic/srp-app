@@ -47,3 +47,18 @@ def process_method_result(method_result, deserialization_class: Optional[Type] =
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"error": str(e)}
         )
+
+def ecu_offline_response(error: Exception) -> JSONResponse:
+    logger.warning("{}", error)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"error": str(error), "sent": False},
+    )
+
+
+def no_reply_response(error: Exception) -> JSONResponse:
+    logger.warning("Command sent but the ECU did not reply in time: {!r}", error)
+    return JSONResponse(
+        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+        content={"error": "Command sent, but the ECU did not confirm it", "sent": True},
+    )

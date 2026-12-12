@@ -1,20 +1,42 @@
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:desktop/services/csv_download.dart';
 import 'package:desktop/utils/format_utils.dart';
 
 class CsvDataScreen extends StatelessWidget {
-  final List<List<dynamic>> csvRows;
+  static const double _minColumnWidth = 130.0;
 
-  const CsvDataScreen({super.key, required this.csvRows});
+  final List<List<dynamic>> csvRows;
+  final VoidCallback? onDownloadCsv;
+
+  const CsvDataScreen({
+    super.key,
+    required this.csvRows,
+    this.onDownloadCsv,
+  });
 
   @override
   Widget build(BuildContext context) {
     List<String> headers = [];
     List<List<dynamic>> data = [];
+    int columnCount = 0;
 
     if (csvRows.isNotEmpty) {
-      headers = List<String>.from(csvRows[0]);
+      headers = csvRows[0].map((e) => formatDisplayValue(e)).toList();
       data = csvRows.skip(1).toList();
+      columnCount = headers.length;
+      for (final row in data) {
+        if (row.length > columnCount) {
+          columnCount = row.length;
+        }
+      }
+      if (headers.length < columnCount) {
+        headers = [
+          ...headers,
+          ...List<String>.filled(columnCount - headers.length, ''),
+        ];
+      }
     }
 
     return Scaffold(
@@ -23,11 +45,16 @@ class CsvDataScreen extends StatelessWidget {
         backgroundColor: Theme.of(context).primaryColor,
         actions: [
           IconButton(
+            key: const Key('csv-screen-download'),
             tooltip: 'Pobierz CSV',
             icon: const Icon(Icons.download),
             onPressed: () {
               try {
-                downloadCsvFile();
+                if (onDownloadCsv != null) {
+                  onDownloadCsv!();
+                } else {
+                  downloadCsvFile();
+                }
               } catch (e) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text('Błąd pobierania: $e')),
@@ -48,23 +75,42 @@ class CsvDataScreen extends StatelessWidget {
                 const Center(child: Text("No data available in the CSV file."))
               else
                 Expanded(
-                  child: CustomScrollView(
-                    slivers: [
-                      SliverPersistentHeader(
-                        pinned: true,
-                        delegate: _StickyHeaderDelegate(
-                          headers: headers,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final tableWidth = math.max(
+                        constraints.maxWidth,
+                        columnCount * _minColumnWidth,
+                      );
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: tableWidth,
+                          height: constraints.maxHeight,
+                          child: CustomScrollView(
+                            key: const Key('csv-data-table'),
+                            slivers: [
+                              SliverPersistentHeader(
+                                pinned: true,
+                                delegate: _StickyHeaderDelegate(
+                                  headers: headers,
+                                ),
+                              ),
+                              SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) {
+                                    return _buildDataRow(
+                                      data[index],
+                                      columnCount,
+                                    );
+                                  },
+                                  childCount: data.length,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      SliverList(
-                        delegate: SliverChildBuilderDelegate(
-                              (context, index) {
-                            return _buildDataRow(data[index]);
-                          },
-                          childCount: data.length,
-                        ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
                 ),
             ],
@@ -74,26 +120,34 @@ class CsvDataScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildDataRow(List<dynamic> row) {
+  Widget _buildDataRow(List<dynamic> row, int columnCount) {
+    final normalizedCells = List<dynamic>.generate(
+      columnCount,
+      (index) => index < row.length ? row[index] : '',
+    );
+
     return Container(
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(color: Colors.black.withOpacity(0.1)),
+          bottom: BorderSide(color: Colors.black.withValues(alpha: 0.1)),
         ),
       ),
       child: Row(
-        children: row.map((cell) {
+        children: normalizedCells.map((cell) {
           return Expanded(
             child: Container(
               padding: const EdgeInsets.all(8.0),
               decoration: BoxDecoration(
                 border: Border(
-                  right: BorderSide(color: Colors.black.withOpacity(0.1)),
+                  right:
+                      BorderSide(color: Colors.black.withValues(alpha: 0.1)),
                 ),
               ),
               child: Text(
                 formatDisplayValue(cell),
                 style: const TextStyle(fontSize: 14),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 2,
               ),
             ),
           );
@@ -115,7 +169,11 @@ class _StickyHeaderDelegate extends SliverPersistentHeaderDelegate {
   double get minExtent => 60.0;
 
   @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
     return Container(
       color: Theme.of(context).primaryColor,
       child: Row(
@@ -126,12 +184,18 @@ class _StickyHeaderDelegate extends SliverPersistentHeaderDelegate {
               padding: const EdgeInsets.all(8.0),
               decoration: BoxDecoration(
                 border: Border(
-                  right: BorderSide(color: Colors.black.withOpacity(0.1)),
+                  right:
+                      BorderSide(color: Colors.black.withValues(alpha: 0.1)),
                 ),
               ),
               child: Text(
                 header,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 2,
               ),
             ),
           );
@@ -141,7 +205,7 @@ class _StickyHeaderDelegate extends SliverPersistentHeaderDelegate {
   }
 
   @override
-  bool shouldRebuild(covariant SliverPersistentHeaderDelegate oldDelegate) {
-    return false;
+  bool shouldRebuild(covariant _StickyHeaderDelegate oldDelegate) {
+    return !listEquals(oldDelegate.headers, headers);
   }
 }

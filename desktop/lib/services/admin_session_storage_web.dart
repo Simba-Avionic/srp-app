@@ -1,4 +1,4 @@
-// ignore: avoid_web_libraries_in_flutter
+// ignore: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:html';
 
 const _sessionKey = 'srp_admin_session';
@@ -13,4 +13,8 @@ void storeSession(bool authenticated) {
   } else {
     window.sessionStorage.remove(_sessionKey);
   }
+}
+
+void clearAdminSession() {
+  storeSession(false);
 }

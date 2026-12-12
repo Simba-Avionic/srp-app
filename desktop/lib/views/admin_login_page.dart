@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:desktop/config/admin_config.dart';
 import 'package:desktop/services/admin_session.dart';
 
 class AdminLoginPage extends StatefulWidget {
-  const AdminLoginPage({super.key});
+  final http.Client? httpClient;
+
+  const AdminLoginPage({
+    super.key,
+    this.httpClient,
+  });
 
   @override
   State<AdminLoginPage> createState() => _AdminLoginPageState();
@@ -27,14 +33,15 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
     if (AdminSession.isAuthenticated) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          Navigator.of(context).pushReplacementNamed('/admin');
+          Navigator.of(context)
+              .pushNamedAndRemoveUntil('/admin', (route) => false);
         }
       });
     }
   }
 
   Future<void> _loadConfig() async {
-    await AdminConfig.load();
+    await AdminConfig.load(client: widget.httpClient);
     if (mounted) {
       setState(() => _loading = false);
     }
@@ -47,10 +54,14 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
   }
 
   Future<void> _submit() async {
-    await AdminConfig.load();
+    await AdminConfig.load(client: widget.httpClient);
+    if (!mounted) {
+      return;
+    }
     if (_passwordController.text == AdminConfig.password) {
       AdminSession.authenticate();
-      Navigator.of(context).pushReplacementNamed('/admin');
+      Navigator.of(context)
+          .pushNamedAndRemoveUntil('/admin', (route) => false);
       return;
     }
 
@@ -66,8 +77,11 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
       appBar: AppBar(
         title: const Text('SRP-APP — logowanie admina'),
         leading: IconButton(
+          key: const Key('admin-appbar-back'),
+          tooltip: 'Wróć do podglądu',
           icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).pushReplacementNamed('/'),
+          onPressed: () => Navigator.of(context)
+              .pushNamedAndRemoveUntil('/', (route) => false),
         ),
       ),
       body: Center(
@@ -115,6 +129,7 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                     const Center(child: CircularProgressIndicator())
                   else ...[
                   TextField(
+                    key: const Key('admin-password-input'),
                     controller: _passwordController,
                     obscureText: _obscurePassword,
                     autofocus: true,
@@ -122,10 +137,17 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                     decoration: InputDecoration(
                       labelText: 'Hasło',
                       labelStyle: const TextStyle(color: _subtitleColor),
-                      errorText: _errorMessage,
+                      error: _errorMessage != null
+                          ? Text(
+                              _errorMessage!,
+                              key: const Key('admin-login-error'),
+                            )
+                          : null,
                       filled: true,
                       fillColor: Colors.white,
                       suffixIcon: IconButton(
+                        key: const Key('admin-password-visibility-toggle'),
+                        tooltip: _obscurePassword ? 'Pokaż hasło' : 'Ukryj hasło',
                         icon: Icon(
                           _obscurePassword
                               ? Icons.visibility
@@ -158,6 +180,7 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                   ),
                   const SizedBox(height: 24),
                   FilledButton(
+                    key: const Key('admin-login-submit'),
                     onPressed: _submit,
                     style: FilledButton.styleFrom(
                       backgroundColor: _accentColor,
@@ -177,8 +200,9 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                   ),
                   const SizedBox(height: 12),
                   TextButton(
-                    onPressed: () =>
-                        Navigator.of(context).pushReplacementNamed('/'),
+                    key: const Key('admin-back-to-spectator'),
+                    onPressed: () => Navigator.of(context)
+                        .pushNamedAndRemoveUntil('/', (route) => false),
                     style: TextButton.styleFrom(
                       foregroundColor: _subtitleColor,
                     ),

@@ -1,11 +1,21 @@
-.PHONY: clean update-deps run-all run-all-desktop run-proxy run-desktop run-web
+PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
+
+# Prevent explicit parallel test invocations (e.g. `make -j test-integration test-e2e-web`)
+# from colliding on fixed SOME/IP UDP ports (SD_PORT=30490, client ports 10319-10335),
+# while preserving `$(MAKE) -j 2 run-proxy ...` inside `run-all` / `run-all-desktop`.
+ifeq ($(filter run-proxy run-web run-desktop,$(MAKECMDGOALS)),)
+.NOTPARALLEL:
+endif
+
+.PHONY: clean update-deps run-all run-all-desktop run-proxy run-desktop run-web \
+	test-unit test-integration test-flutter build-web-e2e test-e2e-web test-all
 
 clean:
 	rm -rf desktop/build/*
 
 update-deps:
 	echo "Updating python packages..."
-	pip install -r requirements.txt
+	$(PYTHON) -m pip install -r requirements.txt
 	echo "Updating flutter packages and building web app.."
 	cd desktop && flutter pub upgrade && flutter build web --release
 
@@ -22,7 +32,7 @@ run-all-desktop:
 	$(MAKE) -j 2 run-proxy run-desktop
 
 run-proxy:
-	python3 -m api.app
+	$(PYTHON) -m api.app
 
 # Serwowanie aplikacji przez Nginx
 run-web:
@@ -37,3 +47,27 @@ run-web:
 run-desktop:
 	chmod +x desktop/build/linux/x64/release/bundle/desktop
 	./desktop/build/linux/x64/release/bundle/desktop
+
+# --- Test & verification targets ---
+
+test-unit:
+	$(PYTHON) -m pytest tests/unit
+
+test-integration:
+	$(PYTHON) -m pytest tests/integration
+
+test-flutter:
+	cd desktop && ([ -f .dart_tool/package_config.json ] || flutter pub get) && flutter analyze --no-pub && flutter test
+
+build-web-e2e:
+	cd desktop && flutter build web --release --dart-define=BASE_URL= --no-wasm-dry-run
+
+test-e2e-web:
+	$(PYTHON) -m pytest tests/e2e_web --timeout=180
+
+test-all:
+	$(MAKE) test-unit
+	$(MAKE) test-flutter
+	$(MAKE) test-integration
+	$(MAKE) build-web-e2e
+	$(MAKE) test-e2e-web

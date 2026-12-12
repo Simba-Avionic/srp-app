@@ -13,8 +13,9 @@ from someipy.logging import set_someipy_log_level
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger as loguru_logger
 
-os.makedirs(os.path.join(os.path.dirname(__file__), "..", "logs"), exist_ok=True)
-logs_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "logs", "app_{time}.log"))
+logs_dir = os.environ.get("SRP_LOGS_DIR") or os.path.join(os.path.dirname(__file__), "..", "logs")
+os.makedirs(logs_dir, exist_ok=True)
+logs_path = os.path.abspath(os.path.join(logs_dir, "app_{time}.log"))
 loguru_logger.remove()
 loguru_logger.add(
     logs_path,
@@ -48,7 +49,7 @@ for _name in ["someipy", "someipy.client_service_instance", "someipy.service_dis
     logging.getLogger(_name).setLevel(logging.INFO)
 
 from proxy.app.services.service_discovery import initialize_service_discovery
-from api.save_to_file.router import save_router
+from api.save_to_file.router import save_router, stop_collecting
 
 # engine
 from api.engineservice.router import router as engineservice_router
@@ -212,23 +213,46 @@ async def lifespan(app: FastAPI):
     recovery_task      = asyncio.create_task(run_recoveryservice(sd_instance))
     apogee_task        = asyncio.create_task(run_apogeedetectservice(sd_instance))
 
-    yield
-
     all_tasks = (
         engine_task, envapp_task, secenvapp_task, sysstat_task,
         filelogger_task, primer_task, servo_task, secservo_task,
         fcradio_task, radio_task, envappfc_task, fcsysstat_task,
         fcfilelogger_task, gps_task, main_task, recovery_task, apogee_task,
     )
-    for t in all_tasks:
-        t.cancel()
-    for t in all_tasks:
-        try:
-            await t
-        except asyncio.CancelledError:
-            pass
 
-    await sd_instance.shutdown()
+    try:
+        yield
+    finally:
+        try:
+            await stop_collecting()
+        except Exception:
+            logging.getLogger("api.app").exception(
+                "Error stopping CSV data collection during shutdown"
+            )
+
+        for t in all_tasks:
+            t.cancel()
+        for t in all_tasks:
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logging.getLogger("api.app").exception(
+                    "Service task %s raised during shutdown", t.get_name()
+                )
+
+        try:
+            sd_instance.close()
+        except Exception:
+            logging.getLogger("api.app").exception(
+                "Error closing service discovery instance during shutdown"
+            )
+
+        try:
+            await loguru_logger.complete()
+        except Exception:
+            pass
 
 
 app.router.lifespan_context = lifespan

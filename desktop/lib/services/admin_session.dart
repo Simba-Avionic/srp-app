@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:desktop/services/admin_session_storage.dart';
 
 class AdminSession {
@@ -25,6 +26,14 @@ class AdminSession {
 
   static void logout() {
     _authenticated = false;
+    _initialized = true;
     storeSession(false);
+  }
+
+  @visibleForTesting
+  static void resetForTest() {
+    _authenticated = false;
+    _initialized = false;
+    clearAdminSession();
   }
 }

@@ -43,6 +43,7 @@ from someipy import (
     EventGroup
 )
 from proxy.app.settings import INTERFACE_IP
+from proxy.app.method_errors import EcuOfflineError, SERVICE_FIND_TIMEOUT_S
 """
 
     # Imports
@@ -81,12 +82,17 @@ class {service_name}Manager:
     service_code += f"""
 
     async def find_service(self):
-        try:
-            while not self.instance or not self.instance.service_found():
-                logger.debug("Waiting for service")
-                await asyncio.sleep(0.5)
-        except asyncio.CancelledError:
-            return
+        # Give up quickly and never send later: a command queued for an offline ECU
+        # (e.g. ABORT) must not fire when the ECU comes back minutes afterwards.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + SERVICE_FIND_TIMEOUT_S
+        while not self.instance or not self.instance.service_found():
+            if loop.time() >= deadline:
+                raise EcuOfflineError(
+                    f"{{type(self).__name__}}: ECU not found within {{SERVICE_FIND_TIMEOUT_S}}s, command not sent"
+                )
+            logger.debug("Waiting for service")
+            await asyncio.sleep(0.1)
 
     def assign_service_discovery(self, new_sd):
         self.service_discovery = new_sd
@@ -126,8 +132,7 @@ class {service_name}Manager:
             ttl={ttl},
             sd_sender=self.service_discovery,
             protocol=TransportLayerProtocol.UDP,
-        )
-        self.service_discovery.attach(self.instance)"""
+        )"""
 
         if any(event_config.get('id') for event_config in service_config.get('events', {}).values()):
             service_code += f"""
@@ -212,7 +217,7 @@ class {service_name}Manager:
     """
             else:
                 service_code += f"""
-        {method_name.lower()}_msg = {orig_name}In()
+        {method_name.lower()}_msg = {method_name}In()
         {method_name.lower()}_msg.from_json({method_name.lower()})
         method_result = await self.instance.call_method(
             {method_config['id']}, {method_name.lower()}_msg.serialize()

@@ -1,10 +1,13 @@
+const double _maxSafeIntDouble = 9007199254740991.0;
+
 double? parseNumericValue(dynamic value) {
   if (value == null) {
     return null;
   }
 
   if (value is num) {
-    return value.toDouble();
+    final parsed = value.toDouble();
+    return parsed.isFinite ? parsed : null;
   }
 
   final str = value.toString().trim();
@@ -12,7 +15,11 @@ double? parseNumericValue(dynamic value) {
     return null;
   }
 
-  return double.tryParse(str);
+  final parsed = double.tryParse(str);
+  if (parsed == null || !parsed.isFinite) {
+    return null;
+  }
+  return parsed;
 }
 
 String formatDisplayValue(dynamic value) {
@@ -38,8 +45,13 @@ String formatDisplayValue(dynamic value) {
   }
 
   final parsed = double.tryParse(str);
-  if (parsed != null && _looksLikeFloatingPoint(str, parsed)) {
-    return _formatFloatingPoint(parsed);
+  if (parsed != null) {
+    if (!parsed.isFinite) {
+      return '-';
+    }
+    if (_looksLikeFloatingPoint(str, parsed)) {
+      return _formatFloatingPoint(parsed);
+    }
   }
 
   return str;
@@ -53,8 +65,18 @@ bool _looksLikeFloatingPoint(String raw, double parsed) {
 }
 
 String _formatFloatingPoint(double value) {
-  if (value % 1 == 0) {
-    return value.toInt().toString();
+  if (!value.isFinite) {
+    return '-';
   }
-  return value.toStringAsFixed(2);
+  if (value == 0) {
+    return '0';
+  }
+  if (value % 1 == 0) {
+    if (value.abs() <= _maxSafeIntDouble) {
+      return value.toInt().toString();
+    }
+    return value.toString();
+  }
+  final formatted = value.toStringAsFixed(2);
+  return formatted == '-0.00' ? '0.00' : formatted;
 }

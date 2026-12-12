@@ -1,0 +1,30 @@
+[project]
+name = "srp-app"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+timeout = 60
+xfail_strict = true
+addopts = "-ra --strict-markers"
+markers = [
+    "unit: fast, isolated unit and wire-contract tests (no live sockets or simulators)",
+    "integration: full-stack backend integration tests against real srp-simulations over SOME/IP",
+    "someip: tests exercising live SOME/IP Service Discovery, events, and RPC calls",
+    "safety: rocket-operations safety, interlock, timeout, auth, and failure-mode tests",
+    "csv: CSV telemetry recording, schema, durability, and crash-recovery tests",
+    "nginx: Nginx reverse-proxy template, routing, WebSocket, and docker-entrypoint tests",
+    "e2e_web: full-stack Playwright Chromium end-to-end tests against Flutter Web + API + simulator",
+    "slow: long-running tests (stress, reconnection, or browser startup)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:someipy.*",
+    "ignore::DeprecationWarning:socketio.*",
+    "ignore::DeprecationWarning:engineio.*",
+    "ignore::DeprecationWarning:uvicorn.*",
+    "ignore::PendingDeprecationWarning:starlette.*",
+    "ignore::PendingDeprecationWarning:fastapi.*",
+]
