@@ -24,7 +24,7 @@ from proxy.app.services.fcfileloggerapp import FcFileLoggerAppManager
 
 current_file_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(os.path.dirname(current_file_dir))
-csv_dir = os.path.join(project_root, 'desktop', 'data', 'csv')
+csv_dir = os.environ.get('SRP_CSV_DATA_DIR') or os.path.join(project_root, 'desktop', 'data', 'csv')
 csv_filename = os.path.join(csv_dir, 'data.csv')
 
 os.makedirs(csv_dir, exist_ok=True)
