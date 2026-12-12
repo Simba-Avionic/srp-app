@@ -118,7 +118,9 @@ jobs:
           CI: "true"
           SRP_SIMULATIONS_DIR: ${{ github.workspace }}/srp-simulations
           SYSTEM_DEFINITION_DIR: ${{ github.workspace }}/system_definition
-        run: pytest tests/integration -v --basetemp=test-results/integration-tmp
+        run: |
+          mkdir -p test-results
+          pytest tests/integration -v --basetemp=test-results/integration-tmp
 
       - name: Upload backend and simulator logs on failure
         if: failure()
@@ -147,6 +149,8 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned: newer stable deprecates package:flutter/material.dart, which needs a migration.
+          flutter-version: 3.47.2
           cache: true
 
       - name: Install Flutter packages
