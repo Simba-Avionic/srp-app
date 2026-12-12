@@ -60,7 +60,6 @@ class MainServiceManager:
             sd_sender=self.service_discovery,
             protocol=TransportLayerProtocol.UDP,
         )
-        self.service_discovery.attach(self.instance)
         self.instance.register_callback(self.event_callback)
         self.instance.subscribe_eventgroup(event_group.id)
         self.service_discovery.attach(self.instance)
@@ -83,7 +82,7 @@ class MainServiceManager:
     
     async def SetMode(self, setmode):
         await self.find_service()
-        setmode_msg = setModeIn()
+        setmode_msg = SetModeIn()
         setmode_msg.from_json(setmode)
         method_result = await self.instance.call_method(
             1, setmode_msg.serialize()

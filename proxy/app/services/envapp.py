@@ -77,7 +77,6 @@ class EnvAppManager:
             sd_sender=self.service_discovery,
             protocol=TransportLayerProtocol.UDP,
         )
-        self.service_discovery.attach(self.instance)
         self.instance.register_callback(self.event_callback)
         self.instance.subscribe_eventgroup(event_group.id)
         self.service_discovery.attach(self.instance)

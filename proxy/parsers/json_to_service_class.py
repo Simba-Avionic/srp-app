@@ -126,8 +126,7 @@ class {service_name}Manager:
             ttl={ttl},
             sd_sender=self.service_discovery,
             protocol=TransportLayerProtocol.UDP,
-        )
-        self.service_discovery.attach(self.instance)"""
+        )"""
 
         if any(event_config.get('id') for event_config in service_config.get('events', {}).values()):
             service_code += f"""
@@ -212,7 +211,7 @@ class {service_name}Manager:
     """
             else:
                 service_code += f"""
-        {method_name.lower()}_msg = {orig_name}In()
+        {method_name.lower()}_msg = {method_name}In()
         {method_name.lower()}_msg.from_json({method_name.lower()})
         method_result = await self.instance.call_method(
             {method_config['id']}, {method_name.lower()}_msg.serialize()
