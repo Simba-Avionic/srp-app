@@ -1,0 +1,874 @@
+{
+  "emitted_by_simulator": {
+    "ApogeeDetectService": [
+      {
+        "event": "newApogeeDetected",
+        "seconds_after_start": 0.2,
+        "value": true
+      },
+      {
+        "event": "newMainParachuteDetected",
+        "seconds_after_start": 0.2,
+        "value": false
+      }
+    ],
+    "EngineService": [
+      {
+        "event": "CurrentMode",
+        "seconds_after_start": 0.2,
+        "value": 3
+      }
+    ],
+    "EnvApp": [
+      {
+        "event": "newBoardTempEvent1",
+        "seconds_after_start": 0.2,
+        "value": -123
+      },
+      {
+        "event": "newBoardTempEvent2",
+        "seconds_after_start": 0.2,
+        "value": -122
+      },
+      {
+        "event": "newBoardTempEvent3",
+        "seconds_after_start": 0.2,
+        "value": -121
+      },
+      {
+        "event": "newChamberPressEvent1",
+        "seconds_after_start": 0.2,
+        "value": -120
+      },
+      {
+        "event": "newOxidizerPressEvent",
+        "seconds_after_start": 0.2,
+        "value": -119
+      },
+      {
+        "event": "newPressureFeedPressEvent",
+        "seconds_after_start": 0.2,
+        "value": -118
+      },
+      {
+        "event": "newTempEvent_1",
+        "seconds_after_start": 0.2,
+        "value": -117
+      },
+      {
+        "event": "newTempEvent_2",
+        "seconds_after_start": 0.2,
+        "value": -116
+      },
+      {
+        "event": "newTempEvent_3",
+        "seconds_after_start": 0.2,
+        "value": -115
+      }
+    ],
+    "EnvAppFc": [
+      {
+        "event": "newBME280Event",
+        "seconds_after_start": 0.2,
+        "value": {
+          "altitude": 4.0,
+          "humidity": 2.75,
+          "temperature": 1.5
+        }
+      },
+      {
+        "event": "newBoardTempEvent_1",
+        "seconds_after_start": 0.2,
+        "value": -122
+      },
+      {
+        "event": "newBoardTempEvent_2",
+        "seconds_after_start": 0.2,
+        "value": -121
+      },
+      {
+        "event": "newBoardTempEvent_3",
+        "seconds_after_start": 0.2,
+        "value": -120
+      },
+      {
+        "event": "newIMUEvent",
+        "seconds_after_start": 0.2,
+        "value": {
+          "accel_x": 45.25,
+          "accel_y": 46.5,
+          "accel_z": 47.75,
+          "gyroscope_x": 41.5,
+          "gyroscope_y": 42.75,
+          "gyroscope_z": 44.0
+        }
+      }
+    ],
+    "FcFileLoggerApp": [
+      {
+        "event": "LoggingState",
+        "seconds_after_start": 0.2,
+        "value": 3
+      }
+    ],
+    "FcRadioService": [
+      {
+        "event": "GSEOxidizerTankPressEvent",
+        "seconds_after_start": 0.2,
+        "value": 300
+      },
+      {
+        "event": "GSEPressureFeedSystemTankPressEvent",
+        "seconds_after_start": 0.2,
+        "value": 301
+      },
+      {
+        "event": "GSERocketMassEvent",
+        "seconds_after_start": 0.2,
+        "value": -121
+      },
+      {
+        "event": "RadioStatusEvent",
+        "seconds_after_start": 0.2,
+        "value": {
+          "fixed": 304,
+          "noise": 11,
+          "remnoise": 12,
+          "remrssi": 9,
+          "rssi": 8,
+          "rxerrors": 303,
+          "txbuf": 10
+        }
+      }
+    ],
+    "FcSysStatService": [
+      {
+        "event": "NewSystemUsage",
+        "seconds_after_start": 0.2,
+        "value": {
+          "cpu_usage": 2.75,
+          "disk_utilization": 4.0,
+          "mem_usage": 1.5
+        }
+      }
+    ],
+    "FileLoggerApp": [
+      {
+        "event": "LoggingState",
+        "seconds_after_start": 0.2,
+        "value": 3
+      }
+    ],
+    "GPSService": [
+      {
+        "event": "GPSRMCStatusEvent",
+        "seconds_after_start": 0.2,
+        "value": {
+          "angle": 5.25,
+          "latitude": 1.5,
+          "longitude": 2.75,
+          "speed": 4.0
+        }
+      },
+      {
+        "event": "GPSStatusEvent",
+        "seconds_after_start": 0.2,
+        "value": {
+          "altitude": 14.0,
+          "latitude": 11.5,
+          "longitude": 12.75
+        }
+      },
+      {
+        "event": "GPSVTGStatusEvent",
+        "seconds_after_start": 0.2,
+        "value": {
+          "relativeSpeed": 22.75,
+          "trueCourse": 21.5
+        }
+      }
+    ],
+    "MainService": [
+      {
+        "event": "CurrentModeStatusEvent",
+        "seconds_after_start": 0.2,
+        "value": 3
+      }
+    ],
+    "PrimerService": [
+      {
+        "event": "primeStatusEvent",
+        "seconds_after_start": 0.2,
+        "value": 3
+      }
+    ],
+    "RadioService": [
+      {
+        "event": "RadioStatusEvent",
+        "seconds_after_start": 0.2,
+        "value": {
+          "fixed": 301,
+          "noise": 8,
+          "remnoise": 9,
+          "remrssi": 6,
+          "rssi": 5,
+          "rxerrors": 300,
+          "txbuf": 7
+        }
+      }
+    ],
+    "RecoveryService": [
+      {
+        "event": "NewParachuteStatusEvent",
+        "seconds_after_start": 0.2,
+        "value": 3
+      }
+    ],
+    "SecEnvApp": [
+      {
+        "event": "newBoardTempEvent1",
+        "seconds_after_start": 0.2,
+        "value": -123
+      },
+      {
+        "event": "newBoardTempEvent2",
+        "seconds_after_start": 0.2,
+        "value": -122
+      },
+      {
+        "event": "newBoardTempEvent3",
+        "seconds_after_start": 0.2,
+        "value": -121
+      },
+      {
+        "event": "newChamberPressEvent2",
+        "seconds_after_start": 0.2,
+        "value": -120
+      },
+      {
+        "event": "newChamberPressEvent3",
+        "seconds_after_start": 0.2,
+        "value": -119
+      },
+      {
+        "event": "newEthanolPressEvent",
+        "seconds_after_start": 0.2,
+        "value": -118
+      }
+    ],
+    "SecServoService": [
+      {
+        "event": "newEthanolMainValveEvent",
+        "seconds_after_start": 0.2,
+        "value": 3
+      },
+      {
+        "event": "newEthanolVentValveEvent",
+        "seconds_after_start": 0.2,
+        "value": 4
+      }
+    ],
+    "ServoService": [
+      {
+        "event": "newOxidizerDumpValveEvent",
+        "seconds_after_start": 0.2,
+        "value": 3
+      },
+      {
+        "event": "newOxidizerMainValveEvent",
+        "seconds_after_start": 0.2,
+        "value": 4
+      },
+      {
+        "event": "newOxidizerVentValveEvent",
+        "seconds_after_start": 0.2,
+        "value": 5
+      },
+      {
+        "event": "newPressureFeedMainValveEvent",
+        "seconds_after_start": 0.2,
+        "value": 6
+      },
+      {
+        "event": "newPressureFeedVentValveEvent",
+        "seconds_after_start": 0.2,
+        "value": 7
+      }
+    ],
+    "SysStatService": [
+      {
+        "event": "NewSystemUsage",
+        "seconds_after_start": 0.2,
+        "value": {
+          "cpu_usage": 2.75,
+          "disk_utilization": 4.0,
+          "mem_usage": 1.5
+        }
+      }
+    ]
+  },
+  "handlers_without_sd_event": {
+    "/servoservice": [
+      "newpressurefeedmainevent",
+      "newpressurefeedventevent"
+    ]
+  },
+  "namespaces": {
+    "/apogeedetectservice": {
+      "connect": {
+        "message": "Connected to apogeedetectservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newapogeedetected": {
+          "populated": true,
+          "reply": {
+            "event_name": "newapogeedetected",
+            "response": true
+          }
+        },
+        "newmainparachutedetected": {
+          "populated": true,
+          "reply": {
+            "event_name": "newmainparachutedetected",
+            "response": false
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/engineservice": {
+      "connect": {
+        "message": "Connected to engineservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "currentmode": {
+          "populated": true,
+          "reply": {
+            "event_name": "currentmode",
+            "response": 3
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/envapp": {
+      "connect": {
+        "message": "Connected to envapp namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newboardtempevent1": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent1",
+            "response": -12.3
+          }
+        },
+        "newboardtempevent2": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent2",
+            "response": -12.2
+          }
+        },
+        "newboardtempevent3": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent3",
+            "response": -12.1
+          }
+        },
+        "newchamberpressevent1": {
+          "populated": true,
+          "reply": {
+            "event_name": "newchamberpressevent1",
+            "response": -1.2
+          }
+        },
+        "newoxidizerpressevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newoxidizerpressevent",
+            "response": -1.19
+          }
+        },
+        "newpressurefeedpressevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newpressurefeedpressevent",
+            "response": -1.18
+          }
+        },
+        "newtempevent_1": {
+          "populated": true,
+          "reply": {
+            "event_name": "newtempevent_1",
+            "response": -11.7
+          }
+        },
+        "newtempevent_2": {
+          "populated": true,
+          "reply": {
+            "event_name": "newtempevent_2",
+            "response": -11.6
+          }
+        },
+        "newtempevent_3": {
+          "populated": true,
+          "reply": {
+            "event_name": "newtempevent_3",
+            "response": -11.5
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/envappfc": {
+      "connect": {
+        "message": "Connected to envappfc namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newbme280event": {
+          "populated": true,
+          "reply": {
+            "event_name": "newbme280event",
+            "response": [
+              1.5,
+              2.75,
+              4.0
+            ]
+          }
+        },
+        "newboardtempevent_1": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent_1",
+            "response": -122
+          }
+        },
+        "newboardtempevent_2": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent_2",
+            "response": -121
+          }
+        },
+        "newboardtempevent_3": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent_3",
+            "response": -120
+          }
+        },
+        "newimuevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newimuevent",
+            "response": [
+              41.5,
+              42.75,
+              44.0,
+              45.25,
+              46.5,
+              47.75
+            ]
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/fcfileloggerapp": {
+      "connect": {
+        "message": "Connected to fcfileloggerapp namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "loggingstate": {
+          "populated": true,
+          "reply": {
+            "event_name": "loggingstate",
+            "response": 3
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/fcradioservice": {
+      "connect": {
+        "message": "Connected to fcradioservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "radiostatusevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "radiostatusevent",
+            "response": [
+              303,
+              304,
+              8,
+              9,
+              10,
+              11,
+              12
+            ]
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/fcsysstatservice": {
+      "connect": {
+        "message": "Connected to fcsysstatservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newsystemusage": {
+          "populated": true,
+          "reply": {
+            "event_name": "newsystemusage",
+            "response": [
+              1.5,
+              2.75,
+              4.0
+            ]
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/fileloggerapp": {
+      "connect": {
+        "message": "Connected to fileloggerapp namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "loggingstate": {
+          "populated": true,
+          "reply": {
+            "event_name": "loggingstate",
+            "response": 3
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/gpsservice": {
+      "connect": {
+        "message": "Connected to gpsservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "gpsrmcstatusevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "gpsrmcstatusevent",
+            "response": [
+              1.5,
+              2.75,
+              4.0,
+              5.25
+            ]
+          }
+        },
+        "gpsstatusevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "gpsstatusevent",
+            "response": [
+              11.5,
+              12.75,
+              14.0
+            ]
+          }
+        },
+        "gpsvtgstatusevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "gpsvtgstatusevent",
+            "response": [
+              21.5,
+              22.75
+            ]
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/mainservice": {
+      "connect": {
+        "message": "Connected to mainservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "currentmodestatusevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "currentmodestatusevent",
+            "response": 3
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/primerservice": {
+      "connect": {
+        "message": "Connected to primerservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "primestatusevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "primestatusevent",
+            "response": 3
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/radioservice": {
+      "connect": {
+        "message": "Connected to radioservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "radiostatusevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "radiostatusevent",
+            "response": [
+              300,
+              301,
+              5,
+              6,
+              7,
+              8,
+              9
+            ]
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/recoveryservice": {
+      "connect": {
+        "message": "Connected to recoveryservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newparachutestatusevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newparachutestatusevent",
+            "response": 3
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/secenvapp": {
+      "connect": {
+        "message": "Connected to secenvapp namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newboardtempevent1": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent1",
+            "response": -12.3
+          }
+        },
+        "newboardtempevent2": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent2",
+            "response": -12.2
+          }
+        },
+        "newboardtempevent3": {
+          "populated": true,
+          "reply": {
+            "event_name": "newboardtempevent3",
+            "response": -12.1
+          }
+        },
+        "newchamberpressevent2": {
+          "populated": true,
+          "reply": {
+            "event_name": "newchamberpressevent2",
+            "response": -1.2
+          }
+        },
+        "newchamberpressevent3": {
+          "populated": true,
+          "reply": {
+            "event_name": "newchamberpressevent3",
+            "response": -1.19
+          }
+        },
+        "newethanolpressevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newethanolpressevent",
+            "response": -1.18
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/secservoservice": {
+      "connect": {
+        "message": "Connected to secservoservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newethanolmainvalveevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newethanolmainvalveevent",
+            "response": 3
+          }
+        },
+        "newethanolventvalveevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newethanolventvalveevent",
+            "response": 4
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/servoservice": {
+      "connect": {
+        "message": "Connected to servoservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newoxidizerdumpvalveevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newoxidizerdumpvalveevent",
+            "response": 3
+          }
+        },
+        "newoxidizermainvalveevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newoxidizermainvalveevent",
+            "response": 4
+          }
+        },
+        "newoxidizerventvalveevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newoxidizerventvalveevent",
+            "response": 5
+          }
+        },
+        "newpressurefeedmainevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newpressurefeedmainevent",
+            "response": 6
+          }
+        },
+        "newpressurefeedventevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "newpressurefeedventevent",
+            "response": 7
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    },
+    "/sysstatservice": {
+      "connect": {
+        "message": "Connected to sysstatservice namespace"
+      },
+      "event_errors": [],
+      "events": {
+        "newsystemusage": {
+          "populated": true,
+          "reply": {
+            "event_name": "newsystemusage",
+            "response": [
+              0,
+              0,
+              192
+            ]
+          }
+        }
+      },
+      "unknown_event": {
+        "emitted": "contract_unknown_event",
+        "replies": {}
+      }
+    }
+  },
+  "sd_events_without_handler": {
+    "/fcradioservice": [
+      "gseoxidizertankpressevent",
+      "gsepressurefeedsystemtankpressevent",
+      "gserocketmassevent"
+    ],
+    "/servoservice": [
+      "newpressurefeedmainvalveevent",
+      "newpressurefeedventvalveevent"
+    ]
+  }
+}

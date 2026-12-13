@@ -1,0 +1,682 @@
+{
+  "calls": [
+    {
+      "kind": "valid",
+      "path": "/engineservice/setmode",
+      "request": {
+        "setmode": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetMode",
+        "out_type": "bool",
+        "service": "EngineService"
+      },
+      "simulator_log": [
+        "INFO EngineService.SetMode(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/engineservice/setmode",
+      "request": {
+        "setmode": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetMode",
+        "out_type": "bool",
+        "service": "EngineService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/fcfileloggerapp/start",
+      "request": {},
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "Start",
+        "out_type": "bool",
+        "service": "FcFileLoggerApp"
+      },
+      "simulator_log": [
+        "INFO FcFileLoggerApp.Start() called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/fcfileloggerapp/start",
+      "request": {
+        "unexpected": "not-a-number"
+      },
+      "response": {
+        "error": "FcFileLoggerAppManager.Start() got an unexpected keyword argument 'unexpected'"
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "Start",
+        "out_type": "bool",
+        "service": "FcFileLoggerApp"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/fcfileloggerapp/stop",
+      "request": {},
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "Stop",
+        "out_type": "bool",
+        "service": "FcFileLoggerApp"
+      },
+      "simulator_log": [
+        "INFO FcFileLoggerApp.Stop() called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/fcfileloggerapp/stop",
+      "request": {
+        "unexpected": "not-a-number"
+      },
+      "response": {
+        "error": "FcFileLoggerAppManager.Stop() got an unexpected keyword argument 'unexpected'"
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "Stop",
+        "out_type": "bool",
+        "service": "FcFileLoggerApp"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/fileloggerapp/start",
+      "request": {},
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "Start",
+        "out_type": "bool",
+        "service": "FileLoggerApp"
+      },
+      "simulator_log": [
+        "INFO FileLoggerApp.Start() called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/fileloggerapp/start",
+      "request": {
+        "unexpected": "not-a-number"
+      },
+      "response": {
+        "error": "FileLoggerAppManager.Start() got an unexpected keyword argument 'unexpected'"
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "Start",
+        "out_type": "bool",
+        "service": "FileLoggerApp"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/fileloggerapp/stop",
+      "request": {},
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "Stop",
+        "out_type": "bool",
+        "service": "FileLoggerApp"
+      },
+      "simulator_log": [
+        "INFO FileLoggerApp.Stop() called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/fileloggerapp/stop",
+      "request": {
+        "unexpected": "not-a-number"
+      },
+      "response": {
+        "error": "FileLoggerAppManager.Stop() got an unexpected keyword argument 'unexpected'"
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "Stop",
+        "out_type": "bool",
+        "service": "FileLoggerApp"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/mainservice/setmode",
+      "request": {
+        "setmode": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "setMode",
+        "out_type": "bool",
+        "service": "MainService"
+      },
+      "simulator_log": [
+        "INFO MainService.setMode(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/mainservice/setmode",
+      "request": {
+        "setmode": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "setMode",
+        "out_type": "bool",
+        "service": "MainService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/primerservice/startprime",
+      "request": {},
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "StartPrime",
+        "out_type": "bool",
+        "service": "PrimerService"
+      },
+      "simulator_log": [
+        "INFO PrimerService.StartPrime() called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/primerservice/startprime",
+      "request": {
+        "unexpected": "not-a-number"
+      },
+      "response": {
+        "error": "PrimerServiceManager.StartPrime() got an unexpected keyword argument 'unexpected'"
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "StartPrime",
+        "out_type": "bool",
+        "service": "PrimerService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/recoveryservice/openreefedparachute",
+      "request": {},
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "OpenReefedParachute",
+        "out_type": "bool",
+        "service": "RecoveryService"
+      },
+      "simulator_log": [
+        "INFO RecoveryService.OpenReefedParachute() called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/recoveryservice/openreefedparachute",
+      "request": {
+        "unexpected": "not-a-number"
+      },
+      "response": {
+        "error": "RecoveryServiceManager.OpenReefedParachute() got an unexpected keyword argument 'unexpected'"
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "OpenReefedParachute",
+        "out_type": "bool",
+        "service": "RecoveryService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/recoveryservice/unreefeparachute",
+      "request": {},
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "UnreefeParachute",
+        "out_type": "bool",
+        "service": "RecoveryService"
+      },
+      "simulator_log": [
+        "INFO RecoveryService.UnreefeParachute() called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/recoveryservice/unreefeparachute",
+      "request": {
+        "unexpected": "not-a-number"
+      },
+      "response": {
+        "error": "RecoveryServiceManager.UnreefeParachute() got an unexpected keyword argument 'unexpected'"
+      },
+      "sd_method": {
+        "in_type": "void",
+        "method": "UnreefeParachute",
+        "out_type": "bool",
+        "service": "RecoveryService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/secservoservice/setetanolmainvalve",
+      "request": {
+        "setetanolmainvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetEtanolMainValve",
+        "out_type": "bool",
+        "service": "SecServoService"
+      },
+      "simulator_log": [
+        "INFO SecServoService.SetEtanolMainValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/secservoservice/setetanolmainvalve",
+      "request": {
+        "setetanolmainvalve": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetEtanolMainValve",
+        "out_type": "bool",
+        "service": "SecServoService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/secservoservice/setethanolventvalve",
+      "request": {
+        "setethanolventvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetEthanolVentValve",
+        "out_type": "bool",
+        "service": "SecServoService"
+      },
+      "simulator_log": [
+        "INFO SecServoService.SetEthanolVentValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/secservoservice/setethanolventvalve",
+      "request": {
+        "setethanolventvalve": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetEthanolVentValve",
+        "out_type": "bool",
+        "service": "SecServoService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/servoservice/setoxidizerdumpvalve",
+      "request": {
+        "setoxidizerdumpvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetOxidizerDumpValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [
+        "INFO ServoService.SetOxidizerDumpValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/servoservice/setoxidizerdumpvalve",
+      "request": {
+        "setoxidizerdumpvalve": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetOxidizerDumpValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/servoservice/setoxidizermainvalve",
+      "request": {
+        "setoxidizermainvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetOxidizerMainValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [
+        "INFO ServoService.SetOxidizerMainValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/servoservice/setoxidizermainvalve",
+      "request": {
+        "setoxidizermainvalve": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetOxidizerMainValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/servoservice/setoxidizerventvalve",
+      "request": {
+        "setoxidizerventvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetOxidizerVentValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [
+        "INFO ServoService.SetOxidizerVentValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/servoservice/setoxidizerventvalve",
+      "request": {
+        "setoxidizerventvalve": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetOxidizerVentValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/servoservice/setpressurefeedmainvalve",
+      "request": {
+        "setpressurefeedmainvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetPressureFeedMainValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [
+        "INFO ServoService.SetPressureFeedMainValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/servoservice/setpressurefeedmainvalve",
+      "request": {
+        "setpressurefeedmainvalve": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetPressureFeedMainValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "valid",
+      "path": "/servoservice/setpressurefeedventvalve",
+      "request": {
+        "setpressurefeedventvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetPressureFeedVentValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [
+        "INFO ServoService.SetPressureFeedVentValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/servoservice/setpressurefeedventvalve",
+      "request": {
+        "setpressurefeedventvalve": "not-a-number"
+      },
+      "response": {
+        "error": "invalid literal for int() with base 10: 'not-a-number'"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetPressureFeedVentValve",
+        "out_type": "bool",
+        "service": "ServoService"
+      },
+      "simulator_log": [],
+      "status": 500
+    },
+    {
+      "kind": "unknown_route",
+      "path": "/contractprobe/doesnotexist",
+      "request": {},
+      "response": {
+        "detail": "Not Found"
+      },
+      "sd_method": null,
+      "simulator_log": [],
+      "status": 404
+    }
+  ],
+  "routes": {
+    "/engineservice/setmode": [
+      "post"
+    ],
+    "/fcfileloggerapp/start": [
+      "post"
+    ],
+    "/fcfileloggerapp/stop": [
+      "post"
+    ],
+    "/fileloggerapp/start": [
+      "post"
+    ],
+    "/fileloggerapp/stop": [
+      "post"
+    ],
+    "/mainservice/setmode": [
+      "post"
+    ],
+    "/primerservice/startprime": [
+      "post"
+    ],
+    "/recoveryservice/openreefedparachute": [
+      "post"
+    ],
+    "/recoveryservice/unreefeparachute": [
+      "post"
+    ],
+    "/save/data": [
+      "get"
+    ],
+    "/save/download": [
+      "get"
+    ],
+    "/save/reset": [
+      "post"
+    ],
+    "/save/start": [
+      "post"
+    ],
+    "/save/status": [
+      "get"
+    ],
+    "/save/stop": [
+      "post"
+    ],
+    "/secservoservice/setetanolmainvalve": [
+      "post"
+    ],
+    "/secservoservice/setethanolventvalve": [
+      "post"
+    ],
+    "/servoservice/setoxidizerdumpvalve": [
+      "post"
+    ],
+    "/servoservice/setoxidizermainvalve": [
+      "post"
+    ],
+    "/servoservice/setoxidizerventvalve": [
+      "post"
+    ],
+    "/servoservice/setpressurefeedmainvalve": [
+      "post"
+    ],
+    "/servoservice/setpressurefeedventvalve": [
+      "post"
+    ]
+  },
+  "routes_without_sd_method": [],
+  "sd_methods_without_route": [
+    "/fcradioservice/setgseoxidizerfillvalve",
+    "/fcradioservice/setgsepfsfillvalve"
+  ]
+}
