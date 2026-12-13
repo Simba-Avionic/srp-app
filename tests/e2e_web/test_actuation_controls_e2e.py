@@ -105,13 +105,20 @@ ALL_ACTUATION_CASES: list[ActuationActionCase] = _build_actuation_cases()
 SERVICES_WITH_METHODS: list[str] = list(dict.fromkeys(case.service_name for case in ALL_ACTUATION_CASES))
 
 
+FLUTTER_EDITOR_FOCUSED_JS = "() => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)"
+FLUTTER_EDITOR_VALUE_JS = "(expected) => document.activeElement?.value === expected"
+
+
 def _prepare_click(page: Page, case: ActuationActionCase) -> Locator:
     if case.control == "text":
         text_box = method_input(page, case.service_name, case.method_name)
         text_box.scroll_into_view_if_needed(timeout=10_000)
         # Flutter web ignores a DOM value set by fill(); it only sees real key events.
+        # Keys typed before Flutter has created its editing <input> are lost, so wait for it first.
         text_box.click()
+        page.wait_for_function(FLUTTER_EDITOR_FOCUSED_JS, timeout=10_000)
         page.keyboard.type(case.sim_arg)
+        page.wait_for_function(FLUTTER_EDITOR_VALUE_JS, arg=case.sim_arg, timeout=10_000)
     button = service_action_button(page, case.service_name, case.method_name, case.button_semantic_suffix)
     button.scroll_into_view_if_needed(timeout=10_000)
     expect(button).to_be_visible(timeout=10_000)

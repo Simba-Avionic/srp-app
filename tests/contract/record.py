@@ -55,7 +55,7 @@ POSITIVE_INT_PLACEHOLDER = "<positive int>"
 NON_DETERMINISTIC_SAVE_FIELDS = frozenset({"size_bytes", "row_count"})
 
 RPC_LOG_RE = re.compile(r"called from |: bad request ")
-LOGURU_LINE_RE = re.compile(r"^\S+ \S+ \| (?P<level>\w+)\s*\| [^ ]+ - (?P<message>.*)$")
+LOGURU_LINE_RE = re.compile(r"^\S+ \S+(?: [+-]\d{2}:\d{2})? \| (?P<level>\w+)\s*\| [^ ]+ - (?P<message>.*)$")
 
 METHOD_ARGUMENTS: dict[str, Any] = {
     "bool": True,
