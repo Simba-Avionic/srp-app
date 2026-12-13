@@ -8,10 +8,6 @@ on:
       - main
   workflow_dispatch:
 
-# Fork PRs get neither SIMBA_REPO_TOKEN nor access to the private system_definition submodule
-# (or srp-simulations). python-unit is skipped for them, and the jobs that need the definitions
-# depend on python-unit, so they are skipped with it. lint, flutter and nginx-validate still run.
-
 permissions:
   contents: read
 
@@ -23,14 +19,12 @@ jobs:
   python-unit:
     name: Python unit & wire contracts
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 15
     steps:
       - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
           submodules: true
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -84,8 +78,6 @@ jobs:
 
   python-someip-integration:
     name: SOME/IP 17-service integration, safety & wire contract
-    needs:
-      - python-unit
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -97,14 +89,12 @@ jobs:
         with:
           path: srp-app
           submodules: true
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
       - name: Checkout srp-simulations
         uses: actions/checkout@v4
         with:
           repository: Simba-Avionic/srp-simulations
           path: srp-simulations
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
       # srp-simulations reads ../system_definition; point it at the submodule so both sides use the pinned commit.
       - name: Link system_definition next to srp-simulations
@@ -249,7 +239,6 @@ jobs:
   web-e2e-playwright:
     name: Playwright Chromium full-stack E2E
     needs:
-      - python-unit
       - flutter-test-and-build
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -262,14 +251,12 @@ jobs:
         with:
           path: srp-app
           submodules: true
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
       - name: Checkout srp-simulations
         uses: actions/checkout@v4
         with:
           repository: Simba-Avionic/srp-simulations
           path: srp-simulations
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
       # srp-simulations reads ../system_definition; point it at the submodule so both sides use the pinned commit.
       - name: Link system_definition next to srp-simulations

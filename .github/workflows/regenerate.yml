@@ -6,9 +6,8 @@ name: Regenerate from system_definition
 # The PR is always a draft: a definition change usually needs re-recorded contract goldens and new e2e
 # telemetry expectations, which only a person can review. Its body shows any generation or unit-test error.
 #
-# The PR is opened with SIMBA_REPO_TOKEN, not GITHUB_TOKEN: pushes and PRs made with GITHUB_TOKEN
-# do not trigger other workflows, so CI would never run on the bot's PR. The same token also reads
-# the private system_definition repository.
+# It uses the built-in GITHUB_TOKEN. GitHub does not start other workflows for pushes made with it,
+# so CI runs on the bot's PR when a person pushes the re-recorded goldens (or closes and reopens it).
 on:
   workflow_dispatch:
   schedule:
@@ -36,22 +35,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Require SIMBA_REPO_TOKEN
-        env:
-          SIMBA_REPO_TOKEN: ${{ secrets.SIMBA_REPO_TOKEN }}
-        run: |
-          if [ -z "$SIMBA_REPO_TOKEN" ]; then
-            echo "ERROR: the SIMBA_REPO_TOKEN secret is not set; it is needed to read system_definition and to open a PR that runs CI" >&2
-            exit 1
-          fi
-
       - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch || github.ref_name }}
           submodules: true
           fetch-depth: 0
-          token: ${{ secrets.SIMBA_REPO_TOKEN }}
 
       - name: Bump system_definition to upstream master
         id: bump
@@ -131,7 +120,7 @@ jobs:
       - name: Open or update the PR
         if: steps.commit.outputs.changed == 'true' && steps.commit.outputs.owned == 'true'
         env:
-          GH_TOKEN: ${{ secrets.SIMBA_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           BASE_BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
           SHA: ${{ steps.bump.outputs.sha }}
           GENERATE_OUTCOME: ${{ steps.generate.outcome }}
@@ -183,7 +172,7 @@ jobs:
       - name: Close the PR when nothing is left to regenerate
         if: steps.commit.outputs.changed == 'false'
         env:
-          GH_TOKEN: ${{ secrets.SIMBA_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           OWNED: ${{ steps.commit.outputs.owned }}
         run: |
           number=$(gh pr list --head "$BOT_BRANCH" --state open --json number --jq '.[0].number // empty')

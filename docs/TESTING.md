@@ -143,7 +143,7 @@ The integration and E2E suites run the SimBa board simulator (`Simba-Avionic/srp
 
 With `CI=true` a missing `system_definition` fails the run instead of skipping the tests.
 
-In GitHub Actions (`.github/workflows/ci.yml`) the jobs that need the definition check out srp-app with the submodule (`submodules: true`, token `secrets.SIMBA_REPO_TOKEN || github.token`), so tests use the pinned commit. The integration and E2E jobs also check out `srp-simulations` next to `srp-app` and symlink `system_definition` beside it. Fork PRs get no token: `python-unit` is skipped for them, and the integration and E2E jobs, which depend on it, are skipped with it. `lint`, the Flutter job and `nginx-validate` run on every PR.
+In GitHub Actions (`.github/workflows/ci.yml`) the jobs that need the definition check out srp-app with the submodule (`submodules: true`), so tests use the pinned commit. The integration and E2E jobs also check out `srp-simulations` next to `srp-app` and symlink `system_definition` beside it. Both repositories are public, so no secret is needed and fork PRs run every job.
 
 ---
 

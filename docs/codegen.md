@@ -215,12 +215,11 @@ Nothing about nginx is generated.
 ## CI
 
 - The jobs that need the definition (`python-unit`, the SOME/IP integration job and the web E2E
-  job) check out with `submodules: true`, using `SIMBA_REPO_TOKEN`; `.gitmodules` uses https.
+  job) check out with `submodules: true`. `system_definition` and `srp-simulations` are public,
+  so no secret is needed and fork PRs run every job.
   `lint`, the Flutter job and `nginx-validate` do not need it.
 - `make generate-check` and the unit tests run in `python-unit`. The integration job also runs the
   wire contract, `pytest tests/contract -m contract`.
-- Fork PRs have no token: `python-unit` is skipped for them, and the integration and E2E jobs,
-  which depend on it, are skipped with it.
 - `ruff` and `mypy` are pinned in `requirements-dev.txt`.
 - `regenerate.yml` (on `workflow_dispatch`, a daily schedule and `repository_dispatch`) bumps the
   submodule to upstream master, runs `make generate`, runs the unit tests, and keeps one PR from
@@ -229,5 +228,6 @@ Nothing about nginx is generated.
   has a commit the bot did not both author and commit (an amended bot commit counts as a person's).
   The PR is always a draft: a definition change usually needs re-recorded contract goldens and new
   e2e telemetry expectations, and its description lists those steps. When generation or the unit
-  tests fail, the description also shows the error, and the run fails. It needs a token that can trigger workflows
-  (`SIMBA_REPO_TOKEN`), because PRs opened with `GITHUB_TOKEN` do not run CI.
+  tests fail, the description also shows the error, and the run fails. It uses the built-in
+  `GITHUB_TOKEN`; GitHub does not start CI for its pushes, so CI runs on the bot PR when a person
+  pushes the re-recorded goldens.

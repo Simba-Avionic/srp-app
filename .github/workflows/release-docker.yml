@@ -29,7 +29,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: true
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
