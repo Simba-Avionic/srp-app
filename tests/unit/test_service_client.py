@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,6 +12,7 @@ from codegen.model import EventSpec, MethodSpec, ServiceSpec
 from proxy.app import service_client
 from proxy.app.codec import Codec
 from proxy.app.service_client import EcuOfflineError, ServiceClient
+from proxy.app.settings import INTERFACE_IP
 
 pytestmark = pytest.mark.unit
 
@@ -80,6 +81,14 @@ async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[Servic
     await task
 
 
+@pytest.fixture
+def error_logs() -> Iterator[list[str]]:
+    messages: list[str] = []
+    sink_id = logger.add(lambda message: messages.append(message.record["message"]), level="ERROR")
+    yield messages
+    logger.remove(sink_id)
+
+
 async def test_should_send_queued_commands_in_arrival_order_when_the_ecu_appears_between_polls(running: tuple[ServiceClient, FakeInstance]):
     # given
     client, instance = running
@@ -103,7 +112,7 @@ async def test_should_never_send_the_command_when_the_ecu_appears_after_the_time
     # given
     client, instance = running
     monkeypatch.setattr(service_client, "SERVICE_FIND_TIMEOUT_S", SHORT_TIMEOUT_S)
-    expected = (f"ServoServiceManager: ECU not found within {SHORT_TIMEOUT_S}s, command not sent", [])
+    expected = (f"ServoService (0x0203): ECU not found within {SHORT_TIMEOUT_S}s, command not sent", [])
 
     # when
     with pytest.raises(EcuOfflineError) as error:
@@ -128,19 +137,35 @@ async def test_should_forget_the_last_value_when_an_event_does_not_decode(runnin
     assert client.value(EVENT.slug) == expected
 
 
-async def test_should_log_the_error_when_the_client_cannot_start(monkeypatch: pytest.MonkeyPatch):
+async def test_should_refuse_the_command_at_once_when_the_client_did_not_start(monkeypatch: pytest.MonkeyPatch):
     # given
     async def construct(**_: Any) -> None:
         raise OSError("address already in use")
 
     monkeypatch.setattr(service_client, "construct_client_service_instance", construct)
-    messages: list[str] = []
-    sink_id = logger.add(lambda message: messages.append(message.record["message"]), level="ERROR")
-    expected = ["ServoService: cannot start the SOME/IP client"]
+    client = ServiceClient(SERVICE, Codec({}))
+    await client.run(FakeServiceDiscovery())
+    expected = f"ServoService: SOME/IP client did not start on {INTERFACE_IP}:{SERVICE.client_port}: address already in use"
 
     # when
-    await ServiceClient(SERVICE, Codec({})).run(FakeServiceDiscovery())
-    logger.remove(sink_id)
+    with pytest.raises(EcuOfflineError) as error:
+        await client.call(METHOD, OPEN)
 
     # then
-    assert messages == expected
+    assert str(error.value) == expected
+
+
+async def test_should_log_a_decode_error_once_when_an_event_stays_undecodable(
+    running: tuple[ServiceClient, FakeInstance], error_logs: list[str]
+):
+    # given
+    client, instance = running
+    bad_message = "ServoService: cannot decode event ValveEvent: uint8 needs 1 bytes, got 2: 0700"
+    expected = [bad_message, bad_message]
+
+    # when
+    for payload in (b"\x07\x00", b"\x07\x00", b"\x07", b"\x07\x00"):
+        instance.on_event(make_event_message(payload))
+
+    # then
+    assert error_logs == expected

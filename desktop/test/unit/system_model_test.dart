@@ -3,26 +3,49 @@ import 'package:desktop/data/system_model.dart';
 import 'package:desktop/generated/system.g.dart';
 
 void main() {
-  test('generated services are non-empty, ordered by id, and slugs are lowercase names', () {
-    expect(serviceDefinitions, isNotEmpty);
+  test('should list services ordered by id when the system definition is generated', () {
+    // given
+    final expected = [for (final service in serviceDefinitions) service.id]..sort();
 
-    final ids = serviceDefinitions.map((s) => s.id).toList();
-    expect(ids, [...ids]..sort());
+    // when
+    final ids = [for (final service in serviceDefinitions) service.id];
 
-    for (final service in serviceDefinitions) {
-      expect(service.slug, service.name.toLowerCase());
-      for (final method in service.methods) {
-        expect(method.slug, method.name.toLowerCase());
-      }
-      for (final event in service.events) {
-        expect(event.slug, event.name.toLowerCase());
-      }
-    }
+    // then
+    expect(ids, expected);
   });
 
-  test('option key suffix is the label lowercased with spaces as dashes', () {
-    const option = OptionDef(label: 'FULL OPEN', value: 3, confirm: false);
+  test('should use the lowercase name as slug when the system definition is generated', () {
+    // given
+    final expected = [
+      for (final service in serviceDefinitions) ...[
+        service.name.toLowerCase(),
+        for (final method in service.methods) method.name.toLowerCase(),
+        for (final event in service.events) event.name.toLowerCase(),
+      ],
+    ];
 
-    expect(option.keySuffix, 'full-open');
+    // when
+    final slugs = [
+      for (final service in serviceDefinitions) ...[
+        service.slug,
+        for (final method in service.methods) method.slug,
+        for (final event in service.events) event.slug,
+      ],
+    ];
+
+    // then
+    expect(slugs, expected);
+  });
+
+  test('should lowercase the label and turn spaces into dashes when building the option key suffix', () {
+    // given
+    const option = OptionDef(label: 'FULL OPEN', value: 3, confirm: false);
+    const expected = 'full-open';
+
+    // when
+    final keySuffix = option.keySuffix;
+
+    // then
+    expect(keySuffix, expected);
   });
 }

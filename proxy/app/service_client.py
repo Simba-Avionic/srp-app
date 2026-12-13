@@ -35,6 +35,8 @@ class ServiceClient:
         self._events_by_id = {event.id: event for event in spec.events}
         self._values: dict[str, Any] = {event.slug: None for event in spec.events}
         self._instance: Any = None
+        self._start_error: Exception | None = None
+        self._undecodable: set[str] = set()
         self._send_lock = asyncio.Lock()
 
     def value(self, event_slug: str) -> Any:
@@ -51,7 +53,8 @@ class ServiceClient:
             await asyncio.Future()
         except asyncio.CancelledError:
             logger.info("{}: shutting down", self.spec.name)
-        except Exception:
+        except Exception as error:
+            self._start_error = error
             logger.exception("{}: cannot start the SOME/IP client", self.spec.name)
         finally:
             await self._shutdown()
@@ -62,12 +65,21 @@ class ServiceClient:
         try:
             async with asyncio.timeout(SERVICE_FIND_TIMEOUT_S), self._send_lock:
                 while not self._instance or not self._instance.service_found():
+                    self._raise_if_not_started()
                     await asyncio.sleep(FIND_POLL_INTERVAL_S)
                 # The lock hands over in arrival order. call_method sends before its first await, and this task's
                 # first step is scheduled before the next waiter wakes, so commands reach the ECU in FIFO order.
                 return asyncio.create_task(self._instance.call_method(method_id, payload))
         except TimeoutError as error:
-            raise EcuOfflineError(f"{self.spec.name}Manager: ECU not found within {SERVICE_FIND_TIMEOUT_S}s, command not sent") from error
+            raise EcuOfflineError(
+                f"{self.spec.name} (0x{self.spec.id:04x}): ECU not found within {SERVICE_FIND_TIMEOUT_S}s, command not sent"
+            ) from error
+
+    def _raise_if_not_started(self) -> None:
+        if self._start_error is not None:
+            raise EcuOfflineError(
+                f"{self.spec.name}: SOME/IP client did not start on {INTERFACE_IP}:{self.spec.client_port}: {self._start_error}"
+            )
 
     async def _start(self, service_discovery: Any) -> None:
         builder = ServiceBuilder().with_service_id(self.spec.id).with_major_version(self.spec.major_version)
@@ -85,6 +97,14 @@ class ServiceClient:
             self._instance.register_callback(self._on_event)
             self._instance.subscribe_eventgroup(self.spec.eventgroup_id)
         service_discovery.attach(self._instance)
+        logger.info(
+            "{} (0x{:04x}, major version {}): SOME/IP client on {}:{}",
+            self.spec.name,
+            self.spec.id,
+            self.spec.major_version,
+            INTERFACE_IP,
+            self.spec.client_port,
+        )
 
     async def _shutdown(self) -> None:
         if self._instance:
@@ -97,9 +117,13 @@ class ServiceClient:
             return
         try:
             self._values[event.slug] = _scaled(event, self.codec.decode(event.type, message.payload))
-        except CodecError:
+        except CodecError as error:
             self._values[event.slug] = None
-            logger.exception("{}: cannot decode event {} from {}", self.spec.name, event.name, message.payload.hex())
+            if event.slug not in self._undecodable:
+                self._undecodable.add(event.slug)
+                logger.error("{}: cannot decode event {}: {}", self.spec.name, event.name, error)
+            return
+        self._undecodable.discard(event.slug)
 
 
 def _scaled(event: EventSpec, value: Any) -> Any:

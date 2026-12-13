@@ -6,14 +6,12 @@ from typing import Any
 
 import pytest
 
-from codegen.definitions import Definitions, InputError, load_definitions
-from tests.manifest_helpers import SUBMODULE_SOMEIP
+from codegen.definitions import DefinitionError, load_definitions
+from tests.manifest_helpers import NESTING_DEEPER_THAN_PYTHON_RECURSES
 
 pytestmark = pytest.mark.unit
 
-SUBMODULE_DEFECTS = ["someip.MainService.NewHBStatus"]
 SERVICE_ID = 600
-NESTING_DEEPER_THAN_PYTHON_RECURSES = 100_000
 
 
 def make_method(method_id: int, in_type: str = "void", out_type: str = "void") -> dict[str, Any]:
@@ -43,46 +41,6 @@ def make_definitions(tmp_path: Path, files: dict[str, dict[str, Any] | str]) -> 
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(document if isinstance(document, str) else json.dumps(document), encoding="utf-8")
     return root
-
-
-def make_summary(definitions: Definitions) -> dict[str, Any]:
-    return {
-        "services": [service.name for service in definitions.services],
-        "structs": sorted(definitions.structs),
-        "event_types": {f"{service.name}.{event.name}": event.type for service in definitions.services for event in service.events},
-    }
-
-
-def test_should_load_every_service_with_structs_resolved_when_reading_the_submodule():
-    # given
-    expected = (
-        17,
-        [
-            "BME280DataStructure",
-            "FcSysStatType",
-            "GPSDataStructure",
-            "GPSRMCDataStructure",
-            "GPSVTGDataStructure",
-            "IMUDataStructure",
-            "RadioDataType",
-            "SysStatType",
-        ],
-        "SysStatType",
-        "FcSysStatType",
-        "RadioDataType",
-    )
-
-    # when
-    summary = make_summary(load_definitions(SUBMODULE_SOMEIP, SUBMODULE_DEFECTS))
-
-    # then
-    assert (
-        len(summary["services"]),
-        summary["structs"],
-        summary["event_types"]["SysStatService.NewSystemUsage"],
-        summary["event_types"]["FcSysStatService.NewSystemUsage"],
-        summary["event_types"]["FcRadioService.RadioStatusEvent"],
-    ) == expected
 
 
 def test_should_keep_one_struct_when_two_files_define_it_identically(tmp_path: Path):
@@ -170,12 +128,6 @@ def test_should_allow_the_same_member_slug_when_the_services_differ(tmp_path: Pa
             id="unknown-key",
         ),
         pytest.param(
-            {"a.json": make_file({"S": make_service()})},
-            ["someip.S.Gone"],
-            "known_definition_defects lists someip.S.Gone, but the definition no longer has it",
-            id="stale-defect",
-        ),
-        pytest.param(
             {"a.json": make_file({"S": make_service(methods={"M": make_method(0x8000)})})},
             [],
             "someip/a.json: someip.S.methods.M.id must be an integer from 0 to 32767, got 32768",
@@ -190,13 +142,13 @@ def test_should_allow_the_same_member_slug_when_the_services_differ(tmp_path: Pa
         pytest.param(
             {"a.json": make_file({"A": make_service(600)}), "b.json": make_file({"B": make_service(600)})},
             [],
-            "someip.B and someip.A share the service_id 600",
+            "someip/b.json: someip.B and someip/a.json: someip.A share the service_id 600",
             id="duplicate-service-id",
         ),
         pytest.param(
             {"a.json": make_file({"Wind": make_service(600), "WIND": make_service(601)})},
             [],
-            "someip.WIND and someip.Wind share the lowercase name 'wind'",
+            "someip/a.json: someip.WIND and someip/a.json: someip.Wind share the lowercase name 'wind'",
             id="duplicate-service-slug",
         ),
         pytest.param(
@@ -305,7 +257,7 @@ def test_should_allow_the_same_member_slug_when_the_services_differ(tmp_path: Pa
                 )
             },
             [],
-            "someip.a.events.b_e and someip.a_b.events.e share the CSV column 'a_b_e'",
+            "someip/a.json: someip.a.events.b_e and someip/a.json: someip.a_b.events.e share the CSV column 'a_b_e'",
             id="csv-column-collision",
         ),
         pytest.param(
@@ -383,7 +335,7 @@ def test_should_name_the_file_or_path_when_the_definition_breaks_a_rule(
     root = make_definitions(tmp_path, files)
 
     # when
-    with pytest.raises(InputError) as error:
+    with pytest.raises(DefinitionError) as error:
         load_definitions(root, known_defects)
 
     # then

@@ -6,15 +6,15 @@ from typing import Any
 
 import pytest
 
-from codegen.definitions import InputError, load_definitions
+from codegen.definitions import DefinitionError, load_definitions
 from codegen.model import ManifestError, build_manifest
 from codegen.overlay import load_overlay
+from tests.manifest_helpers import NESTING_DEEPER_THAN_PYTHON_RECURSES
 
 pytestmark = pytest.mark.unit
 
 COMMIT = "test-commit"
 MAX_WEB_INTEGER = 2**53 - 1
-NESTING_DEEPER_THAN_PYTHON_RECURSES = 100_000
 DEFINITION = {
     "data_structure": {"Point": {"x": "float32", "y": "float32"}},
     "someip": {
@@ -183,7 +183,7 @@ def test_should_name_the_file_and_path_when_the_overlay_is_malformed(tmp_path: P
     expected_message = f"{path}: {expected}"
 
     # when
-    with pytest.raises(InputError) as error:
+    with pytest.raises(DefinitionError) as error:
         load_overlay(path)
 
     # then

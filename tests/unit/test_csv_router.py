@@ -25,8 +25,8 @@ def make_csv_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, existing_text:
     csv_path = tmp_path / "data.csv"
     if existing_text is not None:
         csv_path.write_text(existing_text, encoding="utf-8", newline="")
-    monkeypatch.setattr(router, "csv_dir", str(tmp_path))
-    monkeypatch.setattr(router, "csv_filename", str(csv_path))
+    monkeypatch.setattr(router, "csv_dir", tmp_path)
+    monkeypatch.setattr(router, "csv_path", csv_path)
     monkeypatch.setattr(router, "header", HEADER)
     monkeypatch.setattr(router, "collect_data_flag", True)
     return tmp_path

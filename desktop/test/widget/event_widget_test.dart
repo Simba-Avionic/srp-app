@@ -49,7 +49,7 @@ void main() {
         expect(find.byKey(const Key('event-TankService-levelEvent')), findsOneWidget);
         expect(shownValue(tester, 'levelEvent'), '-');
 
-        fakeService.emitEvent('23.456');
+        fakeService.emitEvent(23.456);
         await tester.pump();
 
         expect(shownValue(tester, 'levelEvent'), '23.46');
@@ -83,7 +83,7 @@ void main() {
       await tester.pumpWidget(eventWidget(makeEvent(), fakeService));
       final shown = <String?>[];
 
-      for (final value in ['10', '100', '64']) {
+      for (final value in [10, 100, 64]) {
         fakeService.emitEvent(value);
         await tester.pump();
         shown.add(shownValue(tester, 'levelEvent'));
@@ -97,7 +97,7 @@ void main() {
       await tester.pumpWidget(eventWidget(makeEvent(smoothing: 3), fakeService));
       final shown = <String?>[];
 
-      for (final value in ['0', '30', '60', '90']) {
+      for (final value in [0, 30, 60, 90]) {
         fakeService.emitEvent(value);
         await tester.pump();
         shown.add(shownValue(tester, 'levelEvent'));
@@ -112,7 +112,7 @@ void main() {
       await tester.pumpWidget(eventWidget(makeEvent(smoothing: 40), fakeService));
       final shown = <String?>[];
 
-      for (final value in ['40', 'NaN', 'Infinity', '-', '60']) {
+      for (final value in [40, double.nan, double.infinity, null, 60]) {
         fakeService.emitEvent(value);
         await tester.pump();
         shown.add(shownValue(tester, 'levelEvent'));
@@ -127,9 +127,9 @@ void main() {
 
       expect(shownValue(tester, 'levelEvent'), '-');
 
-      fakeService.emitEvent('1.5');
+      fakeService.emitEvent(1.5);
       await tester.pump();
-      fakeService.emitEvent('2.0');
+      fakeService.emitEvent(2.0);
       await tester.pump();
 
       expect(shownValue(tester, 'levelEvent'), '1.75 bar');
@@ -146,7 +146,7 @@ void main() {
       const expected = 'latitude: 52.2296756, longitude: 21.0122287, altitude: -, satellites: 7';
 
       // when
-      fakeService.emitEvent('[52.2296756, 21.0122287, null, 7]');
+      fakeService.emitEvent([52.2296756, 21.0122287, null, 7]);
       await tester.pump();
 
       // then
@@ -163,7 +163,7 @@ void main() {
       const expected = '[1, 2]';
 
       // when
-      fakeService.emitEvent('[1, 2]');
+      fakeService.emitEvent([1, 2]);
       await tester.pump();
 
       // then
@@ -175,14 +175,14 @@ void main() {
       final fakeService = FakeEventService();
       await tester.pumpWidget(eventWidget(makeEvent(smoothing: 3), fakeService));
       fakeService.emitConnectionState(true);
-      fakeService.emitEvent('100');
+      fakeService.emitEvent(100);
       await tester.pump();
       const expected = '10';
 
       // when
       fakeService.emitConnectionState(false);
       fakeService.emitConnectionState(true);
-      fakeService.emitEvent('10');
+      fakeService.emitEvent(10);
       await tester.pump();
 
       // then
@@ -196,7 +196,7 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
       expect(fakeService.disposeCount, 1);
 
-      fakeService.emitLateEventAfterDispose('999');
+      fakeService.emitLateEventAfterDispose(999);
       fakeService.emitLateConnectionStateAfterDispose(false);
       await tester.pump();
       expect(tester.takeException(), isNull);
@@ -214,7 +214,7 @@ void main() {
         expect(offlineFinder, findsNothing);
 
         fakeService.emitConnectionState(true);
-        fakeService.emitEvent('23.456');
+        fakeService.emitEvent(23.456);
         await tester.pump();
         expect(offlineFinder, findsNothing);
         expect(tester.widget<Text>(valueFinder).style?.color, Colors.black54);

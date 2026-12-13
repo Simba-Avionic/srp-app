@@ -11,8 +11,9 @@ endif
 	generate generate-check lint type-check check \
 	test-unit test-integration test-flutter build-web-e2e test-e2e-web test-all
 
-# Code that the linters and the type checker cover. Legacy tests are left out on purpose.
+# Code that the type checker covers; the linters also cover the unit tests. Legacy tests are left out on purpose.
 CHECKED_PACKAGES = codegen api proxy
+LINTED_PATHS = $(CHECKED_PACKAGES) tests/unit tests/manifest_helpers.py
 
 clean:
 	rm -rf desktop/build/*
@@ -63,8 +64,8 @@ generate-check:
 # --- Test & verification targets ---
 
 lint:
-	$(PYTHON) -m ruff check $(CHECKED_PACKAGES)
-	$(PYTHON) -m ruff format --check $(CHECKED_PACKAGES)
+	$(PYTHON) -m ruff check $(LINTED_PATHS)
+	$(PYTHON) -m ruff format --check $(LINTED_PATHS)
 
 type-check:
 	$(PYTHON) -m mypy $(CHECKED_PACKAGES)

@@ -18,7 +18,7 @@ from someipy.logging import set_someipy_log_level
 
 from api.common import ecu_offline_response, error_response, method_result_response, no_reply_response
 from api.save_to_file.router import save_router, set_columns, stop_collecting
-from codegen.definitions import parse_json
+from codegen.definitions import csv_column, parse_json
 from codegen.model import MANIFEST_PATH, REPO_ROOT, MethodSpec, load_manifest
 from proxy.app.codec import Codec, InputError, parse_argument
 from proxy.app.service_client import EcuOfflineError, ServiceClient
@@ -96,6 +96,8 @@ def _register_routes(client: ServiceClient) -> None:
 
 
 def _method_handler(client: ServiceClient, method: MethodSpec) -> Callable[[Request], Awaitable[Any]]:
+    where = f"{client.spec.name}.{method.name}"
+
     async def handle(request: Request) -> Any:
         try:
             value = parse_argument(method, await _json_body(request))
@@ -104,11 +106,11 @@ def _method_handler(client: ServiceClient, method: MethodSpec) -> Callable[[Requ
             return error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error))
         try:
             method_result = await client.call(method, value)
-            return method_result_response(method_result, client.codec, method.out_type)
+            return method_result_response(method_result, client.codec, method.out_type, where)
         except EcuOfflineError as error:
             return ecu_offline_response(error)
         except TimeoutError as error:
-            return no_reply_response(error)
+            return no_reply_response(error, where)
         except Exception as error:
             logger.exception("Error in {} handler", request.url.path)
             return error_response(status.HTTP_500_INTERNAL_SERVER_ERROR, str(error))
@@ -151,7 +153,9 @@ def _event_handler(client: ServiceClient, event_slug: str, namespace: str) -> Ca
 
 
 app.include_router(save_router)
-set_columns([(f"{client.spec.slug}_{event.slug}", partial(client.value, event.slug)) for client in clients for event in client.spec.events])
+set_columns(
+    [(csv_column(client.spec.name, event.name), partial(client.value, event.slug)) for client in clients for event in client.spec.events]
+)
 for service_client in clients:
     _register_routes(service_client)
     _register_socketio(service_client)

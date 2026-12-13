@@ -5,7 +5,7 @@
       "setmode": 1
     },
     "response": {
-      "error": "EngineServiceManager: ECU not found within 2.5s, command not sent",
+      "error": "EngineService (0x0206): ECU not found within 2.5s, command not sent",
       "sent": false
     },
     "simulator_log": [],

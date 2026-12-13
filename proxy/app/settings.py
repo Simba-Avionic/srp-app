@@ -11,9 +11,9 @@ if os.path.exists(config_path):
 
 
 def _get(key: str, cast=str):
-    env_val = os.environ.get(key)
-    if env_val is not None:
-        return cast(env_val)
+    env_value = os.environ.get(key)
+    if env_value:
+        return cast(env_value)
     if key in _defaults:
         return _defaults[key]
     raise KeyError(f"Missing config value: {key}")

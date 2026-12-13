@@ -8,15 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from codegen.__main__ import DART_PATH, main
-from codegen.model import MANIFEST_RELATIVE_PATH, load_manifest
-from tests.manifest_helpers import SUBMODULE_SOMEIP
+from codegen.__main__ import EXIT_INVALID, EXIT_OK, EXIT_STALE, main
+from codegen.model import DART_RELATIVE_PATH, MANIFEST_RELATIVE_PATH, load_manifest
+from tests.manifest_helpers import NESTING_DEEPER_THAN_PYTHON_RECURSES, SUBMODULE_SOMEIP
 
 pytestmark = pytest.mark.unit
 
-EXIT_OK = 0
-EXIT_STALE = 1
-EXIT_INVALID = 2
 WIND_SERVICE = {
     "package": "srp.apps",
     "data_structure": {"WindData": {"speed": "float32", "direction": "uint16"}},
@@ -28,7 +25,6 @@ WIND_SERVICE = {
         }
     },
 }
-NESTING_DEEPER_THAN_PYTHON_RECURSES = 100_000
 GIT_IDENTITY = ("-c", "user.name=test", "-c", "user.email=test@example.com")
 
 
@@ -178,7 +174,7 @@ def test_should_generate_the_new_service_when_only_the_definition_changes(tmp_pa
     main(["--definitions", str(definitions), "--out", str(out)])
     manifest = load_manifest(out / MANIFEST_RELATIVE_PATH)
     wind = next(service for service in manifest.services if service.name == "WindService")
-    dart = (out / DART_PATH).read_text(encoding="utf-8")
+    dart = (out / DART_RELATIVE_PATH).read_text(encoding="utf-8")
     generated = {
         "manifest": (
             wind.id,
@@ -187,7 +183,7 @@ def test_should_generate_the_new_service_when_only_the_definition_changes(tmp_pa
             [(event.slug, event.type) for event in wind.events],
             manifest.structs["WindData"],
         ),
-        "dart": 'ServiceDef(name: "WindService", slug: "windservice", id: 600' in dart and 'fields: ["speed", "direction"]' in dart,
+        "dart": 'name: "WindService",\n    slug: "windservice",\n    id: 600,' in dart and 'fields: ["speed", "direction"]' in dart,
     }
 
     # then

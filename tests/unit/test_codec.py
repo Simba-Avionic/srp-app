@@ -172,9 +172,6 @@ def test_should_reject_the_value_when_it_is_not_a_button_option():
         ("float32", 52.229675, struct.pack("<f", 52.2296756)),
         ("float32", -7.276e-42, struct.pack("<I", 0x80001448)),
         ("float64", 2.25, struct.pack("<d", 2.25)),
-        ("SysStatType", [12.5, 50.0, 0.25], struct.pack("<fff", 12.5, 50.0, 0.25)),
-        ("RadioDataType", [1, 2, 3, 4, 5, 6, 7], struct.pack("<HHBBBBB", 1, 2, 3, 4, 5, 6, 7)),
-        ("GPSDataStructure", [52.229675, 21.012228, 110.5], struct.pack("<fff", 52.2296756, 21.0122287, 110.5)),
     ],
 )
 def test_should_encode_little_endian_and_decode_back_when_the_type_is_known(type_name: str, value: Any, payload: bytes):
@@ -193,12 +190,15 @@ def test_should_encode_little_endian_and_decode_back_when_the_type_is_known(type
 @pytest.mark.parametrize(
     ("type_name", "payload", "expected"),
     [
+        ("SysStatType", struct.pack("<fff", 12.5, 50.0, 0.25), [12.5, 50.0, 0.25]),
+        ("RadioDataType", struct.pack("<HHBBBBB", 1, 2, 3, 4, 5, 6, 7), [1, 2, 3, 4, 5, 6, 7]),
+        ("GPSDataStructure", struct.pack("<fff", 52.2296756, 21.0122287, 110.5), [52.229675, 21.012228, 110.5]),
         ("float32", struct.pack("<f", math.nan), None),
         ("float64", struct.pack("<d", -math.inf), None),
         ("GPSDataStructure", struct.pack("<fff", 1.5, math.inf, 2.5), [1.5, None, 2.5]),
     ],
 )
-def test_should_decode_a_non_finite_float_as_none_when_the_ecu_sends_one(type_name: str, payload: bytes, expected: Any):
+def test_should_decode_the_payload_when_it_is_a_struct_or_a_non_finite_float(type_name: str, payload: bytes, expected: Any):
     # given
     codec = make_codec()
 

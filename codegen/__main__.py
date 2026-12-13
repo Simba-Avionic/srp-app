@@ -7,15 +7,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from codegen.definitions import InputError, load_definitions
+from codegen.definitions import DefinitionError, load_definitions
 from codegen.emit import render_dart
-from codegen.model import MANIFEST_RELATIVE_PATH, REPO_ROOT, ManifestError, build_manifest, dump_manifest
+from codegen.model import DART_RELATIVE_PATH, MANIFEST_RELATIVE_PATH, REPO_ROOT, ManifestError, build_manifest, dump_manifest
 from codegen.overlay import load_overlay
 
-_LOG = logging.getLogger("codegen")
+logger = logging.getLogger(__name__)
 DEFAULT_DEFINITIONS = REPO_ROOT / "system_definition" / "someip"
 DEFAULT_OVERLAY = REPO_ROOT / "srp_app.json"
-DART_PATH = Path("desktop/lib/generated/system.g.dart")
 UNVERSIONED = "unversioned"
 DIRTY_SUFFIX = "-dirty"
 OUTPUT_ENCODING = "utf-8"
@@ -35,8 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         outputs = generate(args.definitions, args.overlay, args.out)
         return _check(outputs) if args.check else _write(outputs)
-    except (InputError, ManifestError, OSError) as error:
-        _LOG.error("%s", error)
+    except (DefinitionError, ManifestError, OSError) as error:
+        logger.error("%s", error)
         return EXIT_INVALID
 
 
@@ -46,7 +45,7 @@ def generate(definitions_root: Path, overlay_path: Path, out: Path) -> dict[Path
     manifest = build_manifest(definitions, overlay, _commit(definitions_root))
     return {
         out / MANIFEST_RELATIVE_PATH: dump_manifest(manifest).encode(OUTPUT_ENCODING),
-        out / DART_PATH: render_dart(manifest).encode(OUTPUT_ENCODING),
+        out / DART_RELATIVE_PATH: render_dart(manifest).encode(OUTPUT_ENCODING),
     }
 
 
@@ -74,7 +73,7 @@ def _write(outputs: dict[Path, bytes]) -> int:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        _LOG.info("wrote %s", path)
+        logger.info("wrote %s", path)
     return EXIT_OK
 
 
@@ -86,9 +85,9 @@ def _check(outputs: dict[Path, bytes]) -> int:
             stale += 1
             _print_diff(path, current, data)
     if stale:
-        _LOG.error("%d generated file(s) are out of date; run `make generate` and commit the result", stale)
+        logger.error("%d generated file(s) are out of date; run `make generate` and commit the result", stale)
         return EXIT_STALE
-    _LOG.info("generated files are up to date")
+    logger.info("generated files are up to date")
     return EXIT_OK
 
 

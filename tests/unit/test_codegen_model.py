@@ -171,3 +171,17 @@ def test_should_read_back_an_equal_manifest_when_loading_a_dump(tmp_path: Path):
 
     # then
     assert loaded == expected
+
+
+def test_should_name_the_overlay_when_a_known_definition_defect_is_gone(tmp_path: Path):
+    # given
+    files = {"a.json": {"someip": {"S": make_service(600)}}}
+    overlay = {"known_definition_defects": ["someip.S.Gone"]}
+    expected = f"{tmp_path / OVERLAY_NAME}: known_definition_defects lists someip.S.Gone, but the definition no longer has it"
+
+    # when
+    with pytest.raises(ManifestError) as error:
+        make_manifest(tmp_path, files, overlay)
+
+    # then
+    assert str(error.value) == expected

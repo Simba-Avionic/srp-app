@@ -56,12 +56,12 @@ class _EventWidgetState extends State<EventWidget> {
         }
       });
     });
-    _eventService.onEventResponse((msg) {
+    _eventService.onEventResponse((value) {
       if (!mounted) {
         return;
       }
       setState(() {
-        _eventValue = _withUnit(_formatEventValue(msg));
+        _eventValue = _withUnit(_formatEventValue(value));
       });
     });
     _eventService.connect();
@@ -79,43 +79,28 @@ class _EventWidgetState extends State<EventWidget> {
     super.dispose();
   }
 
-  String _formatEventValue(String msg) {
+  /// The backend sends a struct as a list of field values in definition order.
+  /// Field values are shown raw: rounding would hide precision that matters,
+  /// such as GPS coordinates. Anything else is shown as received.
+  String _formatEventValue(dynamic value) {
     final fields = widget.event.fields;
     if (fields != null) {
-      return _formatStruct(msg, fields);
+      if (value is List && value.length == fields.length) {
+        return [
+          for (var i = 0; i < fields.length; i++)
+            '${fields[i]}: ${value[i] ?? _noValue}',
+        ].join(', ');
+      }
+      return formatDisplayValue(value);
     }
     final movingAverage = _movingAverage;
     if (movingAverage != null) {
-      final parsed = parseNumericValue(msg);
+      final parsed = parseNumericValue(value);
       if (parsed != null) {
         return formatDisplayValue(movingAverage.add(parsed));
       }
     }
-    return formatDisplayValue(msg);
-  }
-
-  /// The backend sends a struct as a list of field values in definition order,
-  /// which reaches us as `[a, b, c]`. Anything else is shown as received.
-  /// Field values are shown raw: rounding would hide precision that matters,
-  /// such as GPS coordinates.
-  static String _formatStruct(String msg, List<String> fields) {
-    final trimmed = msg.trim();
-    if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
-      return formatDisplayValue(msg);
-    }
-    final values = trimmed.substring(1, trimmed.length - 1).split(',');
-    if (values.length != fields.length) {
-      return formatDisplayValue(msg);
-    }
-    return [
-      for (var i = 0; i < fields.length; i++)
-        '${fields[i]}: ${_rawField(values[i])}',
-    ].join(', ');
-  }
-
-  static String _rawField(String value) {
-    final trimmed = value.trim();
-    return trimmed == 'null' ? _noValue : trimmed;
+    return formatDisplayValue(value);
   }
 
   String _withUnit(String value) {

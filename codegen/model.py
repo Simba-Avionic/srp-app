@@ -22,11 +22,22 @@ from codegen.definitions import (
     parse_json,
     slug,
 )
-from codegen.overlay import MAX_PORT, EventOverlay, MethodOverlay, Option, Overlay, ServiceOverlay
+from codegen.overlay import (
+    CONTROL_BUTTONS,
+    CONTROL_SEND,
+    CONTROL_TEXT,
+    MAX_PORT,
+    EventOverlay,
+    MethodOverlay,
+    Option,
+    Overlay,
+    ServiceOverlay,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_RELATIVE_PATH = Path("generated/system.json")
 MANIFEST_PATH = REPO_ROOT / MANIFEST_RELATIVE_PATH
+DART_RELATIVE_PATH = Path("desktop/lib/generated/system.g.dart")
 NUMERIC_TYPES = FLOAT_TYPES | INTEGER_RANGES.keys()
 # Dart compiled to JavaScript holds integers as doubles; a larger option value would not compile for the web.
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -80,6 +91,9 @@ class Manifest:
 
 def build_manifest(definitions: Definitions, overlay: Overlay, commit: str) -> Manifest:
     _check_overlay_names(definitions, overlay)
+    stale = sorted(set(overlay.known_definition_defects) - definitions.ignored_defects)
+    if stale:
+        raise ManifestError(f"{overlay.source}: known_definition_defects lists {', '.join(stale)}, but the definition no longer has it")
     base = overlay.client_port_base
     if base + len(definitions.services) - 1 > MAX_PORT:
         raise ManifestError(f"{overlay.source}: client_port_base {base} leaves no room for {len(definitions.services)} services")
@@ -107,6 +121,29 @@ def load_manifest(path: Path) -> Manifest:
         )
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise ManifestError(f"{path}: not a valid manifest ({error!r}); run `make generate`") from error
+
+
+def check_value(type_name: str, value: Any, where: str) -> None:
+    if type_name == BOOL:
+        if not isinstance(value, bool) and not (isinstance(value, int) and value in (0, 1)):
+            raise ValueError(f"{where}: {value!r} is not a bool (use true, false, 0 or 1)")
+        return
+    if type_name in INTEGER_RANGES:
+        low, high = INTEGER_RANGES[type_name]
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ValueError(f"{where}: {value!r} is not a {type_name} ({low} to {high})")
+        return
+    if type_name in FLOAT_TYPES:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError(f"{where}: {value!r} is not a {type_name}")
+        try:
+            struct.pack(BYTE_ORDER + PRIMITIVE_FORMATS[type_name], value)
+        except OverflowError as error:
+            raise ValueError(f"{where}: {value!r} does not fit a {type_name}") from error
+        if not math.isfinite(value):
+            raise ValueError(f"{where}: {value!r} is not a finite number")
+        return
+    raise ValueError(f"{where}: type {type_name} takes no value")
 
 
 def _check_overlay_names(definitions: Definitions, overlay: Overlay) -> None:
@@ -149,14 +186,17 @@ def _service(service: Service, overlay: ServiceOverlay, client_port: int, source
 
 
 def _method(method: Method, overlay: MethodOverlay, dotted: str) -> MethodSpec:
-    control = overlay.control or ("send" if method.in_type == VOID else "text")
-    if (control == "send") != (method.in_type == VOID):
+    control = overlay.control or (CONTROL_SEND if method.in_type == VOID else CONTROL_TEXT)
+    if (control == CONTROL_SEND) != (method.in_type == VOID):
         raise ManifestError(f"{dotted}.control: {control} does not fit input type {method.in_type}")
-    if control in {"text", "buttons"} and method.in_type not in PRIMITIVES:
+    if control in {CONTROL_TEXT, CONTROL_BUTTONS} and method.in_type not in PRIMITIVES:
         raise ManifestError(f"{dotted}.control: {control} needs a primitive input, got {method.in_type}")
     for index, option in enumerate(overlay.options):
         where = f"{dotted}.options[{index}].value"
-        check_value(method.in_type, option.value, where)
+        try:
+            check_value(method.in_type, option.value, where)
+        except ValueError as error:
+            raise ManifestError(str(error)) from error
         if isinstance(option.value, int) and abs(option.value) > MAX_SAFE_INTEGER:
             raise ManifestError(f"{where}: {option.value!r} is beyond ±{MAX_SAFE_INTEGER}, the largest integer the web UI can hold")
     return MethodSpec(
@@ -186,29 +226,6 @@ def _event(event: Event, overlay: EventOverlay, dotted: str) -> EventSpec:
         unit=overlay.unit,
         smoothing=overlay.smoothing,
     )
-
-
-def check_value(type_name: str, value: Any, where: str) -> None:
-    if type_name == BOOL:
-        if not isinstance(value, bool) and not (isinstance(value, int) and value in (0, 1)):
-            raise ManifestError(f"{where}: {value!r} is not a bool (use true, false, 0 or 1)")
-        return
-    if type_name in INTEGER_RANGES:
-        low, high = INTEGER_RANGES[type_name]
-        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-            raise ManifestError(f"{where}: {value!r} is not a {type_name} ({low} to {high})")
-        return
-    if type_name in FLOAT_TYPES:
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise ManifestError(f"{where}: {value!r} is not a {type_name}")
-        try:
-            struct.pack(BYTE_ORDER + PRIMITIVE_FORMATS[type_name], value)
-        except OverflowError as error:
-            raise ManifestError(f"{where}: {value!r} does not fit a {type_name}") from error
-        if not math.isfinite(value):
-            raise ManifestError(f"{where}: {value!r} is not a finite number")
-        return
-    raise ManifestError(f"{where}: type {type_name} takes no value")
 
 
 def _service_from_json(service: dict[str, Any]) -> ServiceSpec:

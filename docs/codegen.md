@@ -15,27 +15,22 @@ srp_app.json ──────────────────────�
 
 | Module | Owns |
 | --- | --- |
-| `codegen/definitions.py` | Reads `someip/**/*.json` into frozen dataclasses. Every rule below is enforced; errors name the file and the dotted path (rules that span files name the dotted paths involved). Also holds the one primitive type table (struct format and integer range per type) that `check_value` and the backend codec share. |
-| `codegen/overlay.py` | Reads `srp_app.json`. Unknown keys are errors. |
-| `codegen/model.py` | Manifest dataclasses, `build_manifest`, `dump_manifest`, `load_manifest`, and `check_value(type, value, where)`, the one range check used by the generator and by the backend. |
-| `codegen/emit.py` | Renders the Dart model. |
+| `codegen/definitions.py` | Reads `someip/**/*.json` into frozen dataclasses. Every rule below is enforced; every error is a `DefinitionError` naming the file and the dotted path (a clash between two services names both). Also has `read_json` and `check_keys`, shared with the overlay reader, and the one primitive type table (struct format and integer range per type) that `check_value` and the backend codec share. |
+| `codegen/overlay.py` | Reads `srp_app.json`. Unknown keys are errors. Holds the control names `CONTROL_SEND`, `CONTROL_TEXT`, `CONTROL_BUTTONS`. |
+| `codegen/model.py` | Manifest dataclasses, `build_manifest`, `dump_manifest`, `load_manifest`, and `check_value(type_name, value, where) -> None`, the one range check used by the generator and by the backend; it raises `ValueError` with a message starting with `where`. Also `MANIFEST_PATH`, `MANIFEST_RELATIVE_PATH` and `DART_RELATIVE_PATH`. |
+| `codegen/emit.py` | Renders the Dart model, one `MethodDef` field, `EventDef` or `OptionDef` per line with trailing commas, so a regenerate diff shows exactly what changed. |
 | `codegen/__main__.py` | `python -m codegen [--check] [--definitions DIR] [--overlay FILE] [--out ROOT]`. Exit 0 ok, 1 stale (prints a diff; outputs are compared byte for byte, so CRLF line ends are stale), 2 invalid input (any rule below, unreadable JSON, too deeply nested JSON). |
 | `proxy/app/codec.py` | Generic little-endian codec for primitives and flat structs, and `parse_argument(method, body)` for REST input. |
 | `proxy/app/service_client.py` | One `ServiceClient` per manifest service: someipy client, last-value cache, `call(method, value)`, the 2.5 s offline check. |
 | `api/app.py` | Builds every route, Socket.IO handler, client task and CSV column from the manifest in loops. |
 | `desktop/lib/data/system_model.dart` | Hand-written Dart classes the generated file instantiates. |
 
-Deleted: `api/<service>/`, `proxy/app/services/<service>.py` (keep `service_discovery.py`),
-`proxy/app/dataclasses/`, `proxy/parsers/`, `proxy/app/pressure.py`, `proxy/app/temperature.py`,
-`proxy/app/utils.py`, `NEXT_PORT` in `proxy/app/config.json`, `desktop/lib/generate/`,
-`desktop/lib/data/services_config.dart`.
-
 ## Definition rules
 
 - JSON, here and in `srp_app.json`: a key given twice in one object is an error, and so are
   `NaN`, `Infinity`, `-Infinity` and a number too large for a float. Every error names the file
-  and the dotted path; only rules across services (unique ids, slugs, CSV columns) name just the
-  dotted paths, since those can sit in different files.
+  and the dotted path; a clash between two services (id, slug, CSV column) names both files.
+  No definition files at all points at `git submodule update --init`.
 - Files: every `*.json` under `someip/`, sorted. Top-level keys: `include` (ignored, types resolve
   globally), `package`, `someip`, `data_structure`, `endian` (only `"little"`; anything else is an error).
 - Service keys: `service_id` (1 to 0xFFFE), `major_version` (default 1), `minor_version` (default 0,
@@ -93,10 +88,9 @@ Deleted: `api/<service>/`, `proxy/app/services/<service>.py` (keep `service_disc
 | event `smoothing` | UI moving-average window in UI polls, one every 100 ms, so 40 is about 4 s (2 to 10000); numeric events only | none |
 
 Option rules: a `value` must fit the input type, through the same `check_value` the backend uses.
-`bool` takes `true`, `false`, `0` or `1`; integer types take integers in range and at most
-2^53 − 1 in size (the largest integer the web UI holds exactly); `float32`/`float64` take a finite
-number that fits the type. Any integer written as an option value is limited to ±(2^53 − 1),
-whatever the input type, including `float32`/`float64`. Values are unique within a method. Labels are
+`bool` takes `true`, `false`, `0` or `1`; integer types take integers in range; `float32`/`float64`
+take a finite number that fits the type. Any integer written as an option value, whatever the input
+type, is within ±(2^53 − 1), the largest integer the web UI holds exactly. Values are unique within a method. Labels are
 printable ASCII (so Python's and Dart's lowercase agree) and unique after the Dart widget-key
 normalisation (lowercase, spaces as `-`), so `Half Open` and `half-open` clash. Labels and units
 must not be blank.
@@ -161,10 +155,10 @@ Responses:
 | 500 | `{"error": "..."}` | anything unexpected, including a message type other than RESPONSE or ERROR |
 | 502 | `{"error": "ECU answered with an error message", "return_code": "<ReturnCode name>"}` | ECU replied with message type ERROR: an upstream failure, not a client error |
 | 502 | `{"error": "ECU confirmed, but its reply does not match <out_type>", "sent": true, "payload": "<hex>"}` | ECU replied E_OK but the payload does not decode as `out_type` (wrong length, a bool byte other than 0/1); the command did run |
-| 503 | `{"error": "<Service>Manager: ECU not found within 2.5s, command not sent", "sent": false}` | service not offered within 2.5 s |
+| 503 | `{"error": "<Service> (0x<service id, 4 hex digits>): ECU not found within 2.5s, command not sent", "sent": false}` | service not offered within 2.5 s |
 | 504 | `{"error": "Command sent, but the ECU did not confirm it", "sent": true}` | no reply. someipy also drops replies with application return codes (0x0B and up), so those end here after its timeout. |
 
-`/save/*` endpoints are unchanged.
+`/save/*` keeps its routes and response bodies; what changed is how the CSV file is written (see CSV).
 
 ## Socket.IO
 
@@ -237,21 +231,3 @@ Nothing about nginx is generated.
   e2e telemetry expectations, and its description lists those steps. When generation or the unit
   tests fail, the description also shows the error, and the run fails. It needs a token that can trigger workflows
   (`SIMBA_REPO_TOKEN`), because PRs opened with `GITHUB_TOKEN` do not run CI.
-
-## Deliberate contract changes
-
-| Change | Why |
-| --- | --- |
-| ServoService events `newpressurefeedmainvalveevent`, `newpressurefeedventvalveevent` (Socket.IO and CSV) | names come from the definition |
-| SysStatService decodes `SysStatType` as 3 × float32 | definition says float32; today it returns `[0, 0, 192]` |
-| FcRadioService gains `setgseoxidizerfillvalve`, `setgsepfsfillvalve` and 3 GSE events | in the definition, missing from the app |
-| EnvAppFc board temperatures divided by 10 | same sensors as EnvApp; the test suite marks raw a bug |
-| CSV has a column for every event, ordered by id | built from the definition |
-| Invalid input is 422 `{"error"}` before the ECU lookup, not 500 with Python text or a coerced send | `1.9`, `true`, `"+3"` no longer open a valve |
-| Buttons-controlled methods reject values that are not an option | a valve cannot get `7` |
-| An ECU ERROR message is 502 with `return_code`, not 500; an undecodable E_OK reply is 502 with `"sent": true`, not 500 | the command may have run; the operator must know |
-| A bool byte other than 0/1, or a payload of the wrong length, is a decode error, not `true` or a truncated read | no silent misreads |
-| A CSV with a different header is rotated, not appended to | one layout per file |
-| Client UDP ports are `client_port_base + index` by service id (10319 to 10335 for today's 17 services) | no hand-kept counter |
-| Event text includes the unit (`EnvApp newOxidizerPressEvent: 1.75 bar`); struct events read `field: value, …` | readable values |
-| The UI shows all 17 services and confirms ARM, LAUNCH, StartPrime, both parachute commands and MainService.setMode | definition-driven; safety |

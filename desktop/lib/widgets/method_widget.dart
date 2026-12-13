@@ -97,9 +97,8 @@ class _MethodWidgetState extends State<MethodWidget> {
 
     try {
       final data = await MethodService.sendRequest(
-        namespace: widget.serviceSlug,
-        methodName: widget.method.slug,
-        inType: widget.method.inType,
+        serviceSlug: widget.serviceSlug,
+        methodSlug: widget.method.slug,
         input: input,
         client: widget.httpClient,
       );
@@ -138,6 +137,9 @@ class _MethodWidgetState extends State<MethodWidget> {
       if (error.notSent) return 'Not sent (ECU offline)';
       if (error.sentNotConfirmed) return 'Sent, not confirmed';
       if (error.sentReplyUnreadable) return 'Sent, reply unreadable';
+      if (error.returnCode != null) return 'ECU error: ${error.returnCode}';
+      final text = error.error;
+      if (text != null) return error.rejected ? 'Rejected: $text' : 'Error: $text';
     }
     return 'Error';
   }

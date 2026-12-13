@@ -21,6 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = REPO_ROOT / "proxy" / "app" / "config.json"
 SETTINGS_ENV_VARS = ("INTERFACE_IP", "SD_PORT", "MULTICAST_GROUP")
 LOG_LINE_OFFERED = "2026-01-01 | INFO | {name} (id {service_id}) offered at 127.0.0.2:{port}\n"
+WHERE = "EngineService.SetMode"
 LOG_LINE_SD = "2026-01-01 | INFO | SD on 127.0.0.2:30490, multicast 224.224.224.245\n"
 
 
@@ -88,7 +89,6 @@ def test_should_fail_at_startup_when_sd_port_is_not_a_number(monkeypatch: pytest
     assert str(error.value) == expected
 
 
-@pytest.mark.xfail(strict=True, reason="KNOWN BUG: an empty env var (SD_PORT='') crashes settings instead of falling back to config.json")
 def test_should_fall_back_to_config_json_when_an_env_var_is_empty(monkeypatch: pytest.MonkeyPatch, reload_settings: ModuleType):
     # given
     monkeypatch.setenv("SD_PORT", "")
@@ -107,7 +107,7 @@ def test_should_answer_the_decoded_value_when_the_ecu_replies_ok():
     expected = {"result": True}
 
     # when
-    response = method_result_response(method_result, Codec({}), "bool")
+    response = method_result_response(method_result, Codec({}), "bool", WHERE)
 
     # then
     assert response == expected
@@ -120,7 +120,7 @@ def test_should_answer_400_with_the_code_name_when_the_ecu_replies_with_an_error
     expected = (400, {"error": "Error in method call", "code": return_code.name})
 
     # when
-    response = method_result_response(method_result, Codec({}), "bool")
+    response = method_result_response(method_result, Codec({}), "bool", WHERE)
 
     # then
     assert make_response_body(response) == expected
@@ -157,7 +157,7 @@ def test_should_answer_an_upstream_error_when_the_ecu_reply_is_not_a_readable_re
     method_result = make_method_result(message_type, return_code, payload)
 
     # when
-    response = method_result_response(method_result, Codec({}), "bool")
+    response = method_result_response(method_result, Codec({}), "bool", WHERE)
 
     # then
     assert make_response_body(response) == expected

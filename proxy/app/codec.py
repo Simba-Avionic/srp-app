@@ -7,7 +7,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from codegen.definitions import BOOL, BYTE_ORDER, FLOAT_TYPES, INTEGER_RANGES, PRIMITIVE_FORMATS, VOID
-from codegen.model import ManifestError, MethodSpec, check_value
+from codegen.model import MethodSpec, check_value
+from codegen.overlay import CONTROL_BUTTONS
 
 # bool is read as a byte so that decode can reject anything but 0 and 1.
 WIRE_BOOL_FORMAT = "B"
@@ -32,13 +33,10 @@ class Codec:
         self._structs = structs
 
     def encode(self, type_name: str, value: Any) -> bytes:
-        layout = _layout(self._field_types(type_name))
+        if type_name == VOID:
+            return b""
         try:
-            if type_name == VOID:
-                return b""
-            if type_name in PRIMITIVE_FORMATS:
-                return layout.pack(value)
-            return layout.pack(*value)
+            return _layout((type_name,)).pack(value)
         except (struct.error, OverflowError, TypeError) as error:
             raise CodecError(f"cannot encode {value!r} as {type_name}: {error}") from error
 
@@ -157,12 +155,12 @@ def _to_float(type_name: str, raw: object, where: str) -> float:
 def _check_range(type_name: str, value: int | float, where: str) -> None:
     try:
         check_value(type_name, value, where)
-    except ManifestError as error:
+    except ValueError as error:
         raise InputError(str(error)) from error
 
 
 def _check_option(method: MethodSpec, value: Any) -> None:
-    if method.control != "buttons":
+    if method.control != CONTROL_BUTTONS:
         return
     allowed = [option.value for option in method.options]
     if value not in allowed:

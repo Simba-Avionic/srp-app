@@ -14,7 +14,7 @@ class EventService {
   final Duration _pollInterval;
 
   io.Socket? _socket;
-  void Function(String)? _eventCallback;
+  void Function(dynamic)? _eventCallback;
   void Function(bool connected)? _connectionCallback;
   String? _event;
   bool _disposed = false;
@@ -80,12 +80,7 @@ class EventService {
       try {
         final responseData = msg is String ? jsonDecode(msg) : msg;
         if (responseData is Map && responseData.containsKey('response')) {
-          final responseValue = responseData['response'];
-          if (!_disposed && _eventCallback != null) {
-            _eventCallback!(
-              responseValue == null ? '-' : responseValue.toString(),
-            );
-          }
+          _eventCallback?.call(responseData['response']);
         } else if (kDebugMode) {
           debugPrint(
             'Response data is not in the expected format: $responseData',
@@ -150,7 +145,7 @@ class EventService {
     }
   }
 
-  void onEventResponse(void Function(String) callback) {
+  void onEventResponse(void Function(dynamic) callback) {
     _eventCallback = callback;
   }
 

@@ -1,5 +1,3 @@
-"""The committed manifest is the system definition: read the raw submodule JSON independently and compare."""
-
 from __future__ import annotations
 
 import pytest

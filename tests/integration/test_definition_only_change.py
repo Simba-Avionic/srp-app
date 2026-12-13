@@ -191,7 +191,7 @@ async def test_should_call_stream_and_record_a_new_service_when_only_the_system_
     ecu_call = await find_ecu_call(sim, log_offset, ecu_call_pattern)
     csv_value = await record_csv_value(backend.base_url, f"{service_slug}_{event_slug}")
     observed = {
-        "dart declares the service": f'ServiceDef(name: "{PROOF_SERVICE}"' in dart,
+        "dart declares the service": f'ServiceDef(\n    name: "{PROOF_SERVICE}",' in dart,
         "socketio value": socketio_value,
         "rest reply": rest_reply,
         "ecu call": ecu_call,

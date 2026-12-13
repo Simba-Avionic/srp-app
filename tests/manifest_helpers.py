@@ -1,5 +1,3 @@
-"""The one way tests read generated/system.json, so expectations follow the system definition."""
-
 from __future__ import annotations
 
 import json
@@ -7,12 +5,14 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from codegen.definitions import VOID, csv_column
 from codegen.model import MANIFEST_PATH, REPO_ROOT, EventSpec, Manifest, ServiceSpec, load_manifest
 
 SUBMODULE_SOMEIP = REPO_ROOT / "system_definition" / "someip"
 REPO_OVERLAY = REPO_ROOT / "srp_app.json"
 CSV_TIMESTAMP_COLUMN = "timestamp"
-VOID = "void"
+# Deeper than CPython recurses, so JSON parsing hits RecursionError.
+NESTING_DEEPER_THAN_PYTHON_RECURSES = 100_000
 
 
 @cache
@@ -39,21 +39,19 @@ def event(service_name: str, event_name: str) -> EventSpec:
 
 
 def namespaces() -> tuple[str, ...]:
-    """Socket.IO namespaces, one per service, in id order."""
     return tuple(f"/{spec.slug}" for spec in services())
 
 
 def csv_columns() -> list[str]:
-    """CSV header: timestamp, then `<service slug>_<event slug>` for every event, services and events by id."""
-    return [CSV_TIMESTAMP_COLUMN] + [f"{spec.slug}_{event_spec.slug}" for spec in services() for event_spec in spec.events]
+    return [CSV_TIMESTAMP_COLUMN] + [csv_column(spec.name, event_spec.name) for spec in services() for event_spec in spec.events]
 
 
 def services_with_methods() -> tuple[ServiceSpec, ...]:
     return tuple(spec for spec in services() if spec.methods)
 
 
+# Plain json on purpose: the tests must not trust codegen to read the definition.
 def read_raw_definition(someip_root: Path = SUBMODULE_SOMEIP) -> tuple[dict[str, Any], dict[str, tuple[tuple[str, str], ...]]]:
-    """Services and structs of the definition, read with plain json so tests do not trust codegen to read it."""
     raw_services: dict[str, Any] = {}
     structs: dict[str, tuple[tuple[str, str], ...]] = {}
     for path in sorted(someip_root.rglob("*.json")):

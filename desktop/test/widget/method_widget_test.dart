@@ -410,7 +410,10 @@ void main() {
           http.Response(json.encode({'error': 'x'}), 503),
           http.Response(json.encode({'error': 'x'}), 504),
           http.Response(json.encode({'error': 'x', 'sent': true, 'payload': '02'}), 502),
-          http.Response(json.encode({'error': 'x', 'return_code': 1}), 502),
+          http.Response(json.encode({'error': 'ECU answered with an error message', 'return_code': 'E_NOT_OK'}), 502),
+          http.Response(json.encode({'error': 'setlevel: 7 is not one of the options [1, 2]'}), 422),
+          http.Response(json.encode({'error': 'Error in method call', 'code': 'E_NOT_READY'}), 400),
+          http.Response(json.encode({'error': 'Unexpected failure'}), 500),
           http.Response('Internal Server Error', 500),
         ];
         var call = 0;
@@ -422,7 +425,10 @@ void main() {
           'Not sent (ECU offline)',
           'Sent, not confirmed',
           'Sent, reply unreadable',
-          'Error',
+          'ECU error: E_NOT_OK',
+          'Rejected: setlevel: 7 is not one of the options [1, 2]',
+          'Rejected: Error in method call (E_NOT_READY)',
+          'Error: Unexpected failure',
           'Error',
         ];
 
