@@ -24,7 +24,9 @@ server {
         try_files $uri =404;
     }
 
-    location ~ ^/(engineservice|envapp|secenvapp|sysstatservice|fileloggerapp|primerservice|servoservice|secservoservice|fcradioservice|radioservice|envappfc|fcsysstatservice|fcfileloggerapp|gpsservice|mainservice|recoveryservice|apogeedetectservice|save)(/.*)?$ {
+    # generated: service routes
+
+    location ~ ^/(envapp|servoservice|primerservice|fileloggerapp|engineservice|gpsservice|recoveryservice|mainservice|sysstatservice|fcsysstatservice|secservoservice|secenvapp|envappfc|radioservice|fcfileloggerapp|fcradioservice|apogeedetectservice|save)(/.*)?$ {
         proxy_pass http://proxy_backend;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;

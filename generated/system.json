@@ -1,0 +1,1079 @@
+{
+  "network": {
+    "sd_multicast_ip": "224.224.224.245",
+    "sd_port": 30490
+  },
+  "services": [
+    {
+      "client_port": 10319,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": 10,
+          "id": 32769,
+          "name": "newTempEvent_1",
+          "slug": "newtempevent_1",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 10,
+          "id": 32770,
+          "name": "newTempEvent_2",
+          "slug": "newtempevent_2",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 10,
+          "id": 32771,
+          "name": "newTempEvent_3",
+          "slug": "newtempevent_3",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 100,
+          "id": 32772,
+          "name": "newOxidizerPressEvent",
+          "slug": "newoxidizerpressevent",
+          "smoothing": 40,
+          "type": "int16",
+          "unit": "bar"
+        },
+        {
+          "divisor": 100,
+          "id": 32773,
+          "name": "newPressureFeedPressEvent",
+          "slug": "newpressurefeedpressevent",
+          "smoothing": 40,
+          "type": "int16",
+          "unit": "bar"
+        },
+        {
+          "divisor": 100,
+          "id": 32774,
+          "name": "newChamberPressEvent1",
+          "slug": "newchamberpressevent1",
+          "smoothing": 40,
+          "type": "int16",
+          "unit": "bar"
+        },
+        {
+          "divisor": 10,
+          "id": 32775,
+          "name": "newBoardTempEvent1",
+          "slug": "newboardtempevent1",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 10,
+          "id": 32776,
+          "name": "newBoardTempEvent2",
+          "slug": "newboardtempevent2",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 10,
+          "id": 32777,
+          "name": "newBoardTempEvent3",
+          "slug": "newboardtempevent3",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        }
+      ],
+      "id": 514,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [],
+      "name": "EnvApp",
+      "slug": "envapp"
+    },
+    {
+      "client_port": 10320,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "newOxidizerMainValveEvent",
+          "slug": "newoxidizermainvalveevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32770,
+          "name": "newOxidizerVentValveEvent",
+          "slug": "newoxidizerventvalveevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32771,
+          "name": "newOxidizerDumpValveEvent",
+          "slug": "newoxidizerdumpvalveevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32772,
+          "name": "newPressureFeedMainValveEvent",
+          "slug": "newpressurefeedmainvalveevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32773,
+          "name": "newPressureFeedVentValveEvent",
+          "slug": "newpressurefeedventvalveevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 515,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 1,
+          "in_type": "uint8",
+          "name": "SetOxidizerMainValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setoxidizermainvalve"
+        },
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 3,
+          "in_type": "uint8",
+          "name": "SetOxidizerVentValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setoxidizerventvalve"
+        },
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 5,
+          "in_type": "uint8",
+          "name": "SetOxidizerDumpValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setoxidizerdumpvalve"
+        },
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 7,
+          "in_type": "uint8",
+          "name": "SetPressureFeedMainValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setpressurefeedmainvalve"
+        },
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 9,
+          "in_type": "uint8",
+          "name": "SetPressureFeedVentValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setpressurefeedventvalve"
+        }
+      ],
+      "name": "ServoService",
+      "slug": "servoservice"
+    },
+    {
+      "client_port": 10321,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "primeStatusEvent",
+          "slug": "primestatusevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 516,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": true,
+          "control": "send",
+          "id": 3,
+          "in_type": "void",
+          "name": "StartPrime",
+          "options": [],
+          "out_type": "bool",
+          "slug": "startprime"
+        }
+      ],
+      "name": "PrimerService",
+      "slug": "primerservice"
+    },
+    {
+      "client_port": 10322,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "LoggingState",
+          "slug": "loggingstate",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 517,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": false,
+          "control": "send",
+          "id": 1,
+          "in_type": "void",
+          "name": "Start",
+          "options": [],
+          "out_type": "bool",
+          "slug": "start"
+        },
+        {
+          "confirm": false,
+          "control": "send",
+          "id": 2,
+          "in_type": "void",
+          "name": "Stop",
+          "options": [],
+          "out_type": "bool",
+          "slug": "stop"
+        }
+      ],
+      "name": "FileLoggerApp",
+      "slug": "fileloggerapp"
+    },
+    {
+      "client_port": 10323,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "CurrentMode",
+          "slug": "currentmode",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 518,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 2,
+          "in_type": "uint8",
+          "name": "SetMode",
+          "options": [
+            {
+              "confirm": false,
+              "label": "DISARM",
+              "value": 1
+            },
+            {
+              "confirm": true,
+              "label": "ARM",
+              "value": 2
+            },
+            {
+              "confirm": true,
+              "label": "LAUNCH",
+              "value": 3
+            },
+            {
+              "confirm": false,
+              "label": "ABORT",
+              "value": 64
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setmode"
+        }
+      ],
+      "name": "EngineService",
+      "slug": "engineservice"
+    },
+    {
+      "client_port": 10324,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "GPSStatusEvent",
+          "slug": "gpsstatusevent",
+          "smoothing": null,
+          "type": "GPSDataStructure",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32770,
+          "name": "GPSRMCStatusEvent",
+          "slug": "gpsrmcstatusevent",
+          "smoothing": null,
+          "type": "GPSRMCDataStructure",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32771,
+          "name": "GPSVTGStatusEvent",
+          "slug": "gpsvtgstatusevent",
+          "smoothing": null,
+          "type": "GPSVTGDataStructure",
+          "unit": null
+        }
+      ],
+      "id": 519,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [],
+      "name": "GPSService",
+      "slug": "gpsservice"
+    },
+    {
+      "client_port": 10325,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "NewParachuteStatusEvent",
+          "slug": "newparachutestatusevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 520,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": true,
+          "control": "send",
+          "id": 1,
+          "in_type": "void",
+          "name": "OpenReefedParachute",
+          "options": [],
+          "out_type": "bool",
+          "slug": "openreefedparachute"
+        },
+        {
+          "confirm": true,
+          "control": "send",
+          "id": 2,
+          "in_type": "void",
+          "name": "UnreefeParachute",
+          "options": [],
+          "out_type": "bool",
+          "slug": "unreefeparachute"
+        }
+      ],
+      "name": "RecoveryService",
+      "slug": "recoveryservice"
+    },
+    {
+      "client_port": 10326,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "CurrentModeStatusEvent",
+          "slug": "currentmodestatusevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 521,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": false,
+          "control": "text",
+          "id": 1,
+          "in_type": "uint8",
+          "name": "setMode",
+          "options": [],
+          "out_type": "bool",
+          "slug": "setmode"
+        }
+      ],
+      "name": "MainService",
+      "slug": "mainservice"
+    },
+    {
+      "client_port": 10327,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "NewSystemUsage",
+          "slug": "newsystemusage",
+          "smoothing": null,
+          "type": "SysStatType",
+          "unit": null
+        }
+      ],
+      "id": 522,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [],
+      "name": "SysStatService",
+      "slug": "sysstatservice"
+    },
+    {
+      "client_port": 10328,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "NewSystemUsage",
+          "slug": "newsystemusage",
+          "smoothing": null,
+          "type": "FcSysStatType",
+          "unit": null
+        }
+      ],
+      "id": 523,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [],
+      "name": "FcSysStatService",
+      "slug": "fcsysstatservice"
+    },
+    {
+      "client_port": 10329,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "newEthanolMainValveEvent",
+          "slug": "newethanolmainvalveevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32770,
+          "name": "newEthanolVentValveEvent",
+          "slug": "newethanolventvalveevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 525,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 1,
+          "in_type": "uint8",
+          "name": "SetEtanolMainValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setetanolmainvalve"
+        },
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 2,
+          "in_type": "uint8",
+          "name": "SetEthanolVentValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setethanolventvalve"
+        }
+      ],
+      "name": "SecServoService",
+      "slug": "secservoservice"
+    },
+    {
+      "client_port": 10330,
+      "eventgroup_id": 32772,
+      "events": [
+        {
+          "divisor": 100,
+          "id": 32772,
+          "name": "newEthanolPressEvent",
+          "slug": "newethanolpressevent",
+          "smoothing": 40,
+          "type": "int16",
+          "unit": "bar"
+        },
+        {
+          "divisor": 100,
+          "id": 32773,
+          "name": "newChamberPressEvent2",
+          "slug": "newchamberpressevent2",
+          "smoothing": 40,
+          "type": "int16",
+          "unit": "bar"
+        },
+        {
+          "divisor": 100,
+          "id": 32774,
+          "name": "newChamberPressEvent3",
+          "slug": "newchamberpressevent3",
+          "smoothing": 40,
+          "type": "int16",
+          "unit": "bar"
+        },
+        {
+          "divisor": 10,
+          "id": 32775,
+          "name": "newBoardTempEvent1",
+          "slug": "newboardtempevent1",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 10,
+          "id": 32776,
+          "name": "newBoardTempEvent2",
+          "slug": "newboardtempevent2",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 10,
+          "id": 32777,
+          "name": "newBoardTempEvent3",
+          "slug": "newboardtempevent3",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        }
+      ],
+      "id": 526,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [],
+      "name": "SecEnvApp",
+      "slug": "secenvapp"
+    },
+    {
+      "client_port": 10331,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": 10,
+          "id": 32769,
+          "name": "newBoardTempEvent_1",
+          "slug": "newboardtempevent_1",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 10,
+          "id": 32770,
+          "name": "newBoardTempEvent_2",
+          "slug": "newboardtempevent_2",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": 10,
+          "id": 32771,
+          "name": "newBoardTempEvent_3",
+          "slug": "newboardtempevent_3",
+          "smoothing": null,
+          "type": "int16",
+          "unit": "°C"
+        },
+        {
+          "divisor": null,
+          "id": 32772,
+          "name": "newBME280Event",
+          "slug": "newbme280event",
+          "smoothing": null,
+          "type": "BME280DataStructure",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32773,
+          "name": "newIMUEvent",
+          "slug": "newimuevent",
+          "smoothing": null,
+          "type": "IMUDataStructure",
+          "unit": null
+        }
+      ],
+      "id": 529,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [],
+      "name": "EnvAppFc",
+      "slug": "envappfc"
+    },
+    {
+      "client_port": 10332,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "RadioStatusEvent",
+          "slug": "radiostatusevent",
+          "smoothing": null,
+          "type": "RadioDataType",
+          "unit": null
+        }
+      ],
+      "id": 530,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [],
+      "name": "RadioService",
+      "slug": "radioservice"
+    },
+    {
+      "client_port": 10333,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "LoggingState",
+          "slug": "loggingstate",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 531,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": false,
+          "control": "send",
+          "id": 1,
+          "in_type": "void",
+          "name": "Start",
+          "options": [],
+          "out_type": "bool",
+          "slug": "start"
+        },
+        {
+          "confirm": false,
+          "control": "send",
+          "id": 2,
+          "in_type": "void",
+          "name": "Stop",
+          "options": [],
+          "out_type": "bool",
+          "slug": "stop"
+        }
+      ],
+      "name": "FcFileLoggerApp",
+      "slug": "fcfileloggerapp"
+    },
+    {
+      "client_port": 10334,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "RadioStatusEvent",
+          "slug": "radiostatusevent",
+          "smoothing": null,
+          "type": "RadioDataType",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32770,
+          "name": "GSEOxidizerTankPressEvent",
+          "slug": "gseoxidizertankpressevent",
+          "smoothing": 40,
+          "type": "uint16",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32771,
+          "name": "GSERocketMassEvent",
+          "slug": "gserocketmassevent",
+          "smoothing": null,
+          "type": "int16",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32772,
+          "name": "GSEPressureFeedSystemTankPressEvent",
+          "slug": "gsepressurefeedsystemtankpressevent",
+          "smoothing": 40,
+          "type": "uint16",
+          "unit": null
+        }
+      ],
+      "id": 545,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 1,
+          "in_type": "uint8",
+          "name": "SetGSEOxidizerFillValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            },
+            {
+              "confirm": false,
+              "label": "HALF OPEN",
+              "value": 2
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setgseoxidizerfillvalve"
+        },
+        {
+          "confirm": false,
+          "control": "buttons",
+          "id": 2,
+          "in_type": "uint8",
+          "name": "SetGSEPFSFillValve",
+          "options": [
+            {
+              "confirm": false,
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "confirm": false,
+              "label": "CLOSE",
+              "value": 0
+            },
+            {
+              "confirm": false,
+              "label": "HALF OPEN",
+              "value": 2
+            }
+          ],
+          "out_type": "bool",
+          "slug": "setgsepfsfillvalve"
+        }
+      ],
+      "name": "FcRadioService",
+      "slug": "fcradioservice"
+    },
+    {
+      "client_port": 10335,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "newApogeeDetected",
+          "slug": "newapogeedetected",
+          "smoothing": null,
+          "type": "bool",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32770,
+          "name": "newMainParachuteDetected",
+          "slug": "newmainparachutedetected",
+          "smoothing": null,
+          "type": "bool",
+          "unit": null
+        }
+      ],
+      "id": 555,
+      "instance_id": 1,
+      "major_version": 1,
+      "methods": [],
+      "name": "ApogeeDetectService",
+      "slug": "apogeedetectservice"
+    }
+  ],
+  "structs": {
+    "BME280DataStructure": [
+      [
+        "temperature",
+        "float32"
+      ],
+      [
+        "humidity",
+        "float32"
+      ],
+      [
+        "altitude",
+        "float32"
+      ]
+    ],
+    "FcSysStatType": [
+      [
+        "mem_usage",
+        "float32"
+      ],
+      [
+        "cpu_usage",
+        "float32"
+      ],
+      [
+        "disk_utilization",
+        "float32"
+      ]
+    ],
+    "GPSDataStructure": [
+      [
+        "latitude",
+        "float32"
+      ],
+      [
+        "longitude",
+        "float32"
+      ],
+      [
+        "altitude",
+        "float32"
+      ]
+    ],
+    "GPSRMCDataStructure": [
+      [
+        "latitude",
+        "float32"
+      ],
+      [
+        "longitude",
+        "float32"
+      ],
+      [
+        "speed",
+        "float32"
+      ],
+      [
+        "angle",
+        "float32"
+      ]
+    ],
+    "GPSVTGDataStructure": [
+      [
+        "trueCourse",
+        "float32"
+      ],
+      [
+        "relativeSpeed",
+        "float32"
+      ]
+    ],
+    "IMUDataStructure": [
+      [
+        "gyroscope_x",
+        "float32"
+      ],
+      [
+        "gyroscope_y",
+        "float32"
+      ],
+      [
+        "gyroscope_z",
+        "float32"
+      ],
+      [
+        "accel_x",
+        "float32"
+      ],
+      [
+        "accel_y",
+        "float32"
+      ],
+      [
+        "accel_z",
+        "float32"
+      ]
+    ],
+    "RadioDataType": [
+      [
+        "rxerrors",
+        "uint16"
+      ],
+      [
+        "fixed",
+        "uint16"
+      ],
+      [
+        "rssi",
+        "uint8"
+      ],
+      [
+        "remrssi",
+        "uint8"
+      ],
+      [
+        "txbuf",
+        "uint8"
+      ],
+      [
+        "noise",
+        "uint8"
+      ],
+      [
+        "remnoise",
+        "uint8"
+      ]
+    ],
+    "SysStatType": [
+      [
+        "mem_usage",
+        "float32"
+      ],
+      [
+        "cpu_usage",
+        "float32"
+      ],
+      [
+        "disk_utilization",
+        "float32"
+      ]
+    ]
+  },
+  "system_definition_commit": "89bd9a3482969451fdfed920f7dcc1af2a0fd8a7"
+}
