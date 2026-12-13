@@ -1,0 +1,163 @@
+name: Regenerate from system_definition
+
+# Bumps the system_definition submodule to upstream master, runs `make generate` and the unit
+# tests, and keeps one PR (branch bot/regenerate) with the bump and the output in a single commit.
+#
+# The PR is opened with SIMBA_REPO_TOKEN, not GITHUB_TOKEN: pushes and PRs made with GITHUB_TOKEN
+# do not trigger other workflows, so CI would never run on the bot's PR. The same token also reads
+# the private system_definition repository.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
+  repository_dispatch:
+    types:
+      - system-definition-updated
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: regenerate
+  cancel-in-progress: false
+
+env:
+  BOT_BRANCH: bot/regenerate
+
+jobs:
+  regenerate:
+    name: Bump system_definition and regenerate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require SIMBA_REPO_TOKEN
+        env:
+          SIMBA_REPO_TOKEN: ${{ secrets.SIMBA_REPO_TOKEN }}
+        run: |
+          if [ -z "$SIMBA_REPO_TOKEN" ]; then
+            echo "ERROR: the SIMBA_REPO_TOKEN secret is not set; it is needed to read system_definition and to open a PR that runs CI" >&2
+            exit 1
+          fi
+
+      - name: Checkout srp-app with the system_definition submodule
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          submodules: true
+          token: ${{ secrets.SIMBA_REPO_TOKEN }}
+
+      - name: Bump system_definition to upstream master
+        id: bump
+        run: |
+          git -C system_definition fetch --quiet origin master
+          git -C system_definition checkout --quiet --detach FETCH_HEAD
+          echo "sha=$(git -C system_definition rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Generate
+        run: make generate
+
+      - name: Run unit tests
+        id: unit
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          set -o pipefail
+          make test-unit 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+
+      - name: Commit the bump and the generated output
+        id: commit
+        run: |
+          git add system_definition generated desktop/lib/generated
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing changed: the generated files already match system_definition master."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BOT_BRANCH"
+          git commit --quiet -m "chore: regenerate from system_definition ${{ steps.bump.outputs.sha }}"
+          git push --force origin "$BOT_BRANCH"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the PR
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SIMBA_REPO_TOKEN }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          SHA: ${{ steps.bump.outputs.sha }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+        run: |
+          body="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "Bumps \`system_definition\` to upstream master (\`$SHA\`) and regenerates with \`make generate\`."
+            echo ""
+            echo "Opened by the [regenerate workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+            echo "Review the diff of \`generated/system.json\`: it is the contract change. See docs/codegen.md."
+          } > "$body"
+          if [ "$UNIT_OUTCOME" = "success" ]; then
+            draft=false
+          else
+            draft=true
+            summary=$(sed -n '/short test summary info/,$p' "$RUNNER_TEMP/unit-tests.log" | tail -n 80)
+            [ -n "$summary" ] || summary=$(tail -n 80 "$RUNNER_TEMP/unit-tests.log")
+            {
+              echo ""
+              echo "## Unit tests failed"
+              echo ""
+              echo "This PR is a draft until they pass. Summary:"
+              echo ""
+              echo '```'
+              echo "$summary"
+              echo '```'
+            } >> "$body"
+          fi
+          title="Regenerate from system_definition $SHA"
+          existing=$(gh pr list --head "$BOT_BRANCH" --base "$BASE_BRANCH" --state open --json number,isDraft --jq '.[0] | select(.) | "\(.number) \(.isDraft)"')
+          read -r number is_draft <<< "$existing" || true
+          if [ -z "$number" ]; then
+            if [ "$draft" = true ]; then
+              gh pr create --head "$BOT_BRANCH" --base "$BASE_BRANCH" --title "$title" --body-file "$body" --draft
+            else
+              gh pr create --head "$BOT_BRANCH" --base "$BASE_BRANCH" --title "$title" --body-file "$body"
+            fi
+          else
+            gh pr edit "$number" --title "$title" --body-file "$body"
+            if [ "$draft" = true ] && [ "$is_draft" = false ]; then
+              gh pr ready "$number" --undo
+            elif [ "$draft" = false ] && [ "$is_draft" = true ]; then
+              gh pr ready "$number"
+            fi
+          fi
+
+      - name: Close the PR when nothing is left to regenerate
+        if: steps.commit.outputs.changed == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.SIMBA_REPO_TOKEN }}
+        run: |
+          number=$(gh pr list --head "$BOT_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr close "$number" --delete-branch --comment "The default branch already matches system_definition master."
+          fi
+
+      - name: Fail the run when the unit tests failed
+        if: steps.unit.outcome == 'failure'
+        run: |
+          echo "ERROR: unit tests failed against system_definition ${{ steps.bump.outputs.sha }}; see the draft PR" >&2
+          exit 1

@@ -11,6 +11,7 @@ from tests.e2e_web.conftest import (
     E2E_ADMIN_PASSWORD,
     FullE2EStack,
     UI_SERVICES,
+    method_button_suffixes,
     enter_password_and_submit,
     semantic_button,
     service_action_button,
@@ -24,22 +25,27 @@ pytestmark = [pytest.mark.e2e_web, pytest.mark.slow, pytest.mark.timeout(180)]
 def _expect_all_service_cards_visible(page: Page) -> None:
     """Verify every active service from the data-driven UI_SERVICES catalog is rendered."""
     for svc in UI_SERVICES:
-        expect(service_card(page, svc.service_name)).to_be_visible(timeout=15_000)
+        expect(service_card(page, svc.name)).to_be_visible(timeout=15_000)
 
 
 EXPECTED_ADMIN_ACTUATION_BUTTON_COUNT = sum(
-    4 if m.is_set_mode else 2 if m.is_valve else 1
-    for svc in UI_SERVICES
-    for m in svc.methods
+    len(method_button_suffixes(method)) for svc in UI_SERVICES for method in svc.methods
+)
+ACTUATION_BUTTON_NAME = re.compile(
+    r"^(?:"
+    + "|".join(
+        re.escape(f"{svc.name} {method.name} {suffix}")
+        for svc in UI_SERVICES
+        for method in svc.methods
+        for suffix in method_button_suffixes(method)
+    )
+    + r")$"
 )
 
 
 def _all_actuation_buttons(page: Page):
     """Locator matching EVERY actuation button exposed in Admin mode semantics."""
-    return page.get_by_role(
-        "button",
-        name=re.compile(r"\b(?:DISARM|ARM|LAUNCH|ABORT|OPEN|CLOSE|SEND)\b"),
-    )
+    return page.get_by_role("button", name=ACTUATION_BUTTON_NAME)
 
 
 def _csv_fab_button(page: Page):
@@ -51,27 +57,15 @@ def _expect_no_admin_controls(page: Page) -> None:
     """Assert ZERO actuation buttons and NO CSV recording FAB exist in Spectator mode.
 
     Every locator checked here is independently verified to have count > 0 in Admin mode
-    (21 actuation buttons + 1 CSV FAB) so none of these assertions can be vacuously true.
+    (every manifest actuation button + 1 CSV FAB) so none of these assertions can be vacuously true.
     """
     expect(_all_actuation_buttons(page)).to_have_count(0)
     expect(_csv_fab_button(page)).to_have_count(0)
 
     for svc in UI_SERVICES:
         for method in svc.methods:
-            if method.is_set_mode:
-                for mode_name in ("DISARM", "ARM", "LAUNCH", "ABORT"):
-                    expect(
-                        service_action_button(page, svc.service_name, method.name, mode_name)
-                    ).to_have_count(0)
-            elif method.is_valve:
-                for action in ("OPEN", "CLOSE"):
-                    expect(
-                        service_action_button(page, svc.service_name, method.name, action)
-                    ).to_have_count(0)
-            else:
-                expect(
-                    service_action_button(page, svc.service_name, method.name, "SEND")
-                ).to_have_count(0)
+            for suffix in method_button_suffixes(method):
+                expect(service_action_button(page, svc.name, method.name, suffix)).to_have_count(0)
 
 
 def test_spectator_mode_renders_all_services_without_actuation_controls(
@@ -131,7 +125,7 @@ def test_admin_login_wrong_password_then_runtime_config_password_reload_and_logo
     )
     _expect_all_service_cards_visible(page)
 
-    # Actuation controls (all 21 buttons) and CSV FAB (1 button) must now be visible —
+    # Actuation controls (every manifest button) and CSV FAB (1 button) must now be visible —
     # proving the exact same locators checked for count==0 in Spectator mode are live.
     expect(_all_actuation_buttons(page)).to_have_count(
         EXPECTED_ADMIN_ACTUATION_BUTTON_COUNT, timeout=10_000

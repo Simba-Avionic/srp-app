@@ -1,26 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:desktop/data/system_model.dart';
 import 'method_widget.dart';
 import 'event_widget.dart';
 
 class ServiceWidget extends StatelessWidget {
-  final String serviceName;
-  final int serviceId;
-  final List<Map<String, dynamic>>? methods;
-  final List<Map<String, dynamic>>? events;
+  final ServiceDef service;
   final bool readOnly;
 
   const ServiceWidget({
     super.key,
-    required this.serviceName,
-    required this.serviceId,
-    this.methods,
-    this.events,
+    required this.service,
     this.readOnly = true,
   });
 
   @override
   Widget build(BuildContext context) {
-    String namespace = serviceName.toLowerCase().trim();
+    final serviceName = service.name;
+    final methods = service.methods;
+    final events = service.events;
     return Semantics(
       label: 'Service $serviceName',
       explicitChildNodes: true,
@@ -52,22 +49,20 @@ class ServiceWidget extends StatelessWidget {
               ],
             ),
             Text(
-              "ID: $serviceId",
+              "ID: ${service.id}",
               style: const TextStyle(color: Colors.white70, fontSize: 11),
             ),
-            if (!readOnly && methods != null && methods!.isNotEmpty) ...[
+            if (!readOnly && methods.isNotEmpty) ...[
               const SizedBox(height: 10),
-              ...methods!.map(
+              ...methods.map(
                 (method) => MethodWidget(
-                  methodName: method['name'],
-                  methodId: method['id'],
-                  inType: method['in_type'],
-                  namespace: namespace,
                   serviceName: serviceName,
+                  serviceSlug: service.slug,
+                  method: method,
                 ),
               ),
             ],
-            if (events != null && events!.isNotEmpty) ...[
+            if (events.isNotEmpty) ...[
               const SizedBox(height: 8),
               Container(
                 decoration: BoxDecoration(
@@ -76,15 +71,14 @@ class ServiceWidget extends StatelessWidget {
                 ),
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
-                  children: events!.asMap().entries.map((entry) {
-                    final isLast = entry.key == events!.length - 1;
+                  children: events.asMap().entries.map((entry) {
+                    final isLast = entry.key == events.length - 1;
                     return Column(
                       children: [
                         EventWidget(
-                          eventName: entry.value['name'],
-                          eventId: entry.value['id'],
-                          namespace: namespace,
                           serviceName: serviceName,
+                          serviceSlug: service.slug,
+                          event: entry.value,
                         ),
                         if (!isLast)
                           const Divider(height: 1, thickness: 0.5, indent: 8, endIndent: 8),

@@ -42,6 +42,7 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
 | `nginx` | Nginx route regex coverage, WebSocket headers, `docker-entrypoint.sh` (`tests/integration/test_nginx_and_docker_config.py`) | No (Docker optional) |
 | `e2e_web` | Headless Chromium Playwright tests against built Flutter Web bundle (`tests/e2e_web`) | Yes |
 | `slow` | Long-running reconnect, soak, or Chromium browser E2E scenarios | Yes |
+| `contract` | Golden wire-contract recordings of REST, Socket.IO, CSV save and offline-ECU behaviour (`tests/contract`) | Yes |
 
 ---
 
@@ -75,6 +76,9 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
 `Makefile` automatically uses `.venv/bin/python` when `.venv` is present and falls back to `python3` (override anytime with `PYTHON=/path/to/python`).
 
 ```bash
+# What CI's python-unit and lint jobs run: generated files up to date, ruff, mypy, unit tests
+make check
+
 # Layer 1: Fast Python unit & wire-contract tests (seconds, no sockets)
 make test-unit
 
@@ -93,6 +97,18 @@ make test-e2e-web
 
 # Full sequential verification pipeline (unit -> flutter -> integration -> build-web-e2e -> e2e-web)
 make test-all
+```
+
+### Wire contract suite (`tests/contract`)
+
+The contract suite records what the running backend does on the wire (REST, Socket.IO, CSV save, offline ECU) against the simulator and compares it with the golden files in `tests/contract/golden/`. It needs the same loopback multicast setup as the integration tests.
+
+```bash
+# Compare against the goldens
+pytest tests/contract -m contract
+
+# Re-record the goldens after a deliberate contract change, then review and commit the diff
+python -m tests.contract.record
 ```
 
 > **Tip:** `make test-all` rebuilds the Flutter Web bundle (`build-web-e2e`) right before `test-e2e-web` so it works on clean checkouts and never tests a stale bundle, and `Makefile` sets `.NOTPARALLEL:` for test targets so even explicit `make -j test-integration test-e2e-web` runs strictly sequentially, preventing UDP port collisions on SOME/IP SD (`30490`) and service client ports (`10319-10335`).
@@ -121,11 +137,11 @@ If your checkouts or runtime output paths live in custom locations, override the
 | Environment Variable | Default Auto-Discovery | Purpose |
 |----------------------|------------------------|---------|
 | `SRP_SIMULATIONS_DIR` | `../srp-simulations` | Path to `srp-simulations` checkout launched by integration & E2E fixtures |
-| `SYSTEM_DEFINITION_DIR` | `../system_definition` (or `./system_definition` submodule if populated) | Path to `system_definition` containing `someip/**/service.json` schemas |
+| `SYSTEM_DEFINITION_DIR` | `./system_definition` submodule if populated, else `../system_definition` | Path to `system_definition` containing `someip/**/service.json` schemas |
 | `SRP_LOGS_DIR` | `<repo>/logs` | Directory where `api/app.py` writes rotating `app_{time}.log` files (override in tests to avoid polluting `<repo>/logs`) |
 | `SRP_CSV_DATA_DIR` | `<repo>/desktop/data/csv` | Directory where `api/save_to_file/router.py` reads/writes `data.csv` |
 
-In GitHub Actions (`.github/workflows/ci.yml`), all three repos are checked out as siblings under `$GITHUB_WORKSPACE` (`srp-app`, `srp-simulations`, `system_definition`) using `secrets.SIMBA_REPO_TOKEN || github.token`. On `push`, `workflow_dispatch`, and same-repo PRs, `system_definition` checkout is **required** (and `CI=true` fails loudly if schemas are missing); only external fork PRs without `SIMBA_REPO_TOKEN` allow `continue-on-error` on `system_definition` checkout in `python-unit`.
+In GitHub Actions (`.github/workflows/ci.yml`), srp-app is checked out with the `system_definition` submodule (`submodules: true`, token `secrets.SIMBA_REPO_TOKEN || github.token`), so tests use the pinned commit. The integration and E2E jobs check out `srp-simulations` next to `srp-app` and symlink `system_definition` beside it, because `srp-simulations` reads `../system_definition`. On `push`, `workflow_dispatch` and same-repo PRs the submodule is **required**. External fork PRs get no token: `python-unit` runs without the submodule and skips `make generate-check`, and the integration and E2E jobs are skipped.
 
 ---
 
@@ -135,11 +151,11 @@ The test suite encodes known operational defects and safety gaps as strict **`@p
 
 **Rule for the rewrite:** Do not delete an `xfail` test — fix the underlying bug and flip the test to a strict passing assertion.
 
-### Tracked `@pytest.mark.xfail` Tests (125 collected strict `XFAIL` items across 28 test functions in 7 files)
+### Tracked `@pytest.mark.xfail` Tests (124 collected strict `XFAIL` items across 27 test functions)
 
 | # | Area | Severity | Defect / Safety Gap | Code Location | Exact Pytest Node ID(s) | Count | Required Fix for Launch Readiness |
 |---|------|----------|---------------------|---------------|-------------------------|------:|-----------------------------------|
-| 1 | SOME/IP RPC | **Critical** | **Missing RPC timeout / `find_service()` infinite hang.** `find_service()` loops forever (`while not self.instance.service_found(): await asyncio.sleep(0.5)`) and `call_method()` has no `asyncio.wait_for` timeout. An offline ECU hangs HTTP worker requests indefinitely. | `proxy/app/services/*.py` (`find_service`, all RPC methods) | `tests/integration/test_safety_and_failure_modes.py::TestOfflineEcuFaultInjection::test_offline_ecu_should_fail_fast_with_503_or_504` | 1 | Bound service discovery wait and `call_method()` with explicit timeouts (e.g., 2–5 s), re-raise `CancelledError`, and return `503`/`504` structured errors. |
+| 1 | SOME/IP RPC | — | **Fixed.** Offline-ECU RPCs now fail fast with HTTP 503 and `"sent": false`; the former xfail is the passing test `tests/integration/test_safety_and_failure_modes.py::TestOfflineEcuFaultInjection::test_offline_ecu_should_fail_fast_with_503_not_sent`. | `proxy/app/service_client.py` | — | 0 | — |
 | 2 | Security / Auth & CORS | **Critical** | **No backend authentication, destructive unauthenticated `/save/reset`, plaintext `/config.json`, & wildcard+credentials CORS.** All actuation endpoints and `POST /save/reset` accept unauthenticated HTTP requests on port `5000`; `CORSMiddleware` pairs `allow_origins=['*']` with `allow_credentials=True` (reflecting arbitrary `Origin`s); `docker-entrypoint.sh` writes `ADMIN_PASSWORD` in plaintext to `/config.json`. | `api/app.py`, `api/*/router.py`, `api/save_to_file/router.py`, `desktop/docker-entrypoint.sh`, `desktop/lib/config/admin_config.dart` | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_actuation_endpoints_should_require_auth` (`[/engineservice/setmode-payload0]`, `[/primerservice/startprime-payload1]`, `[/recoveryservice/openreefedparachute-payload2]`, `[/recoveryservice/unreefeparachute-payload3]`, `[/servoservice/setoxidizermainvalve-payload4]`, `[/secservoservice/setetanolmainvalve-payload5]`, `[/mainservice/setmode-payload6]`)<br>`tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_unauthenticated_destructive_save_reset_should_require_auth`<br>`tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_cors_should_reject_evil_origin_for_cross_origin_actuation` | 9 | Enforce server-side RBAC/token authentication on all mutating routes, remove plaintext password delivery from `/config.json`, and restrict CORS to an explicit origin allowlist. |
 | 3 | Pyrotechnic Safety | **Critical** | **Single unauthenticated void `{}` POST fires pyrotechnic recovery & primer circuits.** `RecoveryService` (`OpenReefedParachute`, `UnreefeParachute`) and `PrimerService` (`StartPrime`) transmit UDP packets on a bare `{}` request with no auth or two-step interlock. | `api/recoveryservice/router.py`, `api/primerservice/router.py` | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_pyrotechnic_endpoints_should_require_auth_or_interlock` (`[/recoveryservice/openreefedparachute-RecoveryService-OpenReefedParachute]`, `[/recoveryservice/unreefeparachute-RecoveryService-UnreefeParachute]`, `[/primerservice/startprime-PrimerService-StartPrime]`) | 3 | Require server-side authentication and explicit arming/confirmation interlocks before transmitting pyrotechnic SOME/IP commands. |
 | 4 | Input Validation | **High** | **Malformed RPC payloads return HTTP 500 and domain-invalid integers (`99`/`2`), floats (`1.5`), & bools (`True`/`False`) are silently coerced and transmitted.** Routers accept untyped `dict = Body(...)`, coerce via `int()`, and catch serialization exceptions as HTTP 500 instead of HTTP 422. | `api/engineservice/router.py`, `api/servoservice/router.py`, `api/*/router.py` | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_bad_input_should_return_http_422` (`[/engineservice/setmode-payload0]`..`[payload5]`, `[/servoservice/setoxidizermainvalve-payload6]`)<br>`tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_domain_invalid_float_and_bool_inputs_should_return_422` (`[engine-domain-invalid-99]`, `[engine-float-1.5]`, `[engine-bool-True]`, `[engine-bool-False]`, `[valve-domain-invalid-2]`, `[valve-float-1.5]`, `[valve-bool-True]`, `[valve-bool-False]`) | 15 | Validate all RPC request bodies with strict Pydantic v2 models (`StrictInt`/`IntEnum`) before calling `find_service()` so invalid payloads return `422 Unprocessable Entity`. |
@@ -153,7 +169,7 @@ The test suite encodes known operational defects and safety gaps as strict **`@p
 | 12 | CSV Integrity | **Medium** | **Duplicate CSV header written on server restart.** `first_write = True` is an in-memory flag that never inspects whether `data.csv` already exists and is non-empty, appending a second header row mid-file after a proxy restart. | `api/save_to_file/router.py` (`first_write`, `write_row_to_csv`) | `tests/integration/test_csv_durability.py::test_server_restart_with_existing_csv_does_not_duplicate_header` | 1 | Check `not os.path.exists(csv_filename) or os.path.getsize(csv_filename) == 0` under `csv_lock` before writing the header (or rotate per-session timestamped CSV files). |
 | 13 | Error Handling | **Medium** | **`api/common.py` returns implicit `None` on unexpected `MessageType`.** `process_method_result()` only handles `MessageType.RESPONSE` and `MessageType.ERROR`; any other message type falls through and returns `None`, causing FastAPI to respond `200 OK` with `null`. | `api/common.py` (`process_method_result`) | `tests/unit/test_scaling_and_parsers.py::test_process_method_result_unexpected_message_type_should_not_return_none` | 1 | Add an explicit `else:` branch returning `502 Bad Gateway` / `500 Internal Server Error` with diagnostic message type and payload details. |
 | 14 | Configuration | **Medium** | **`proxy/app/settings.py` crashes on empty-string env vars.** `_get()` treats `SD_PORT=""` as a present value and fails with `ValueError` instead of falling back to the default. | `proxy/app/settings.py` (`_get`) | `tests/unit/test_scaling_and_parsers.py::test_settings_empty_env_vars_should_fallback_to_defaults` | 1 | Treat empty/whitespace-only environment variables as unset and fall back to defaults. |
-| **Total** | | | | | **28 unique test functions across 7 files** | **125** | |
+| **Total** | | | | | **27 unique test functions** | **124** | |
 
 ### Additional Rewrite Safety Gaps (Architectural — Not Yet Covered by `@pytest.mark.xfail`)
 

@@ -25,6 +25,7 @@ import httpx
 import pytest
 import socketio
 
+from tests import manifest_helpers
 from tests.conftest import LiveSomeIpStack, start_live_someip_stack
 from tests.harness import SrpBackendProcess, SrpSimulatorProcess
 
@@ -33,46 +34,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.csv, pytest.mark.someip]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPO_DATA_CSV = REPO_ROOT / "desktop" / "data" / "csv" / "data.csv"
 
-EXPECTED_CSV_COLUMNS: tuple[str, ...] = (
-    "timestamp",
-    "fcfileloggerapp_loggingstate",
-    "engineservice_currentmode",
-    "envapp_newboardtempevent1",
-    "envapp_newboardtempevent2",
-    "envapp_newboardtempevent3",
-    "envapp_newchamberpressevent1",
-    "envapp_newoxidizerpressevent",
-    "envapp_newpressurefeedpressevent",
-    "envapp_newtempevent_1",
-    "envapp_newtempevent_2",
-    "envapp_newtempevent_3",
-    "secenvapp_newboardtempevent1",
-    "secenvapp_newboardtempevent2",
-    "secenvapp_newboardtempevent3",
-    "secenvapp_newchamberpressevent2",
-    "secenvapp_newchamberpressevent3",
-    "secenvapp_newethanolpressevent",
-    "servoservice_newoxidizerdumpvalveevent",
-    "servoservice_newoxidizermainvalveevent",
-    "servoservice_newoxidizerventvalveevent",
-    "servoservice_newpressurefeedmainevent",
-    "servoservice_newpressurefeedventevent",
-    "secservoservice_newethanolmainvalveevent",
-    "secservoservice_newethanolventvalveevent",
-    "sysstatservice_newsystemusage",
-    "envappfc_newbme280event",
-    "envappfc_newboardtempevent_1",
-    "envappfc_newboardtempevent_2",
-    "envappfc_newboardtempevent_3",
-    "envappfc_newimuevent",
-    "recoveryservice_newparachutestatusevent",
-    "gpsservice_gpsrmcstatusevent",
-    "gpsservice_gpsstatusevent",
-    "gpsservice_gpsvtgstatusevent",
-    "primerservice_primestatusevent",
-    "fcsysstatservice_newsystemusage",
-    "mainservice_currentmodestatusevent",
-)
+EXPECTED_CSV_COLUMNS: tuple[str, ...] = tuple(manifest_helpers.csv_columns())
 
 CSV_TEST_SCENARIO: dict[str, list[dict[str, Any]]] = {
     "EngineService": [
@@ -529,15 +491,10 @@ class TestCsvRecordingLifecycle:
             "Test unexpectedly modified repo desktop/data/csv/data.csv!"
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN CSV GAP: ApogeeDetectService, RadioService, FcRadioService, and FileLoggerApp are omitted from save_to_file managers list",
-    )
-    async def test_csv_includes_apogee_radio_fcradio_and_filelogger_columns(
+    async def test_csv_header_has_a_column_for_every_manifest_event_in_id_order(
         self, csv_live_stack: LiveSomeIpStack
     ) -> None:
-        """Target rewrite contract: CSV should record telemetry from all 17 services (including FcRadioService)."""
+        """CSV columns: timestamp, then <service slug>_<event slug> for every event, services and events by id."""
         async with httpx.AsyncClient(base_url=csv_live_stack.base_url, timeout=10.0) as client:
             if not csv_live_stack.csv_path.exists():
                 start_resp = await client.post("/save/start")
@@ -554,11 +511,7 @@ class TestCsvRecordingLifecycle:
 
         if not rows:
             raise RuntimeError("CSV has no header row to inspect")
-        header = rows[0]
-        assert any(col.startswith("apogeedetectservice_") for col in header)
-        assert any(col.startswith("radioservice_") for col in header)
-        assert any(col.startswith("fcradioservice_") for col in header)
-        assert any(col.startswith("fileloggerapp_") for col in header)
+        assert rows[0] == list(EXPECTED_CSV_COLUMNS)
 
 
 def test_csv_format_value_handles_zero_false_and_none_in_isolation(tmp_path: Path) -> None:

@@ -1,17 +1,26 @@
-"""Full-stack Playwright E2E actuation tests verifying real UI clicks -> SOME/IP RPCs."""
+"""Full-stack Playwright E2E actuation tests verifying real UI clicks -> SOME/IP RPCs.
+
+Every case comes from the manifest: one per option of a ``buttons`` method, one SEND for
+``send`` and ``text`` methods. Commands marked ``confirm`` go through the confirm dialog.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, Request, expect
 import pytest
 
 from tests.e2e_web.conftest import (
-    FullE2EStack,
+    CONFIRM_CANCEL_LABEL,
+    CONFIRM_SEND_LABEL,
+    SEND_SUFFIX,
     UI_SERVICES,
+    FullE2EStack,
+    confirm_dialog_button,
     expect_method_result,
     login_as_admin,
+    method_input,
     service_action_button,
 )
 
@@ -22,31 +31,32 @@ pytestmark = [
     pytest.mark.timeout(180),
 ]
 
+TEXT_CONTROL_SAMPLE = "1"
+NO_REQUEST_WAIT_MS = 1_000
+
 
 @dataclass(frozen=True)
 class ActuationActionCase:
-    """Single data-driven UI button click -> HTTP POST + exact SOME/IP RPC log assertion."""
+    """Single UI button click -> HTTP POST + exact SOME/IP RPC log assertion."""
 
     service_name: str
+    service_slug: str
     method_name: str
-    in_type: str
-    sim_method: str
+    method_slug: str
+    control: str
     button_semantic_suffix: str
     sim_arg: str
-
-    @property
-    def namespace(self) -> str:
-        return self.service_name.lower().strip()
+    confirm: bool
 
     @property
     def expected_http_path(self) -> str:
-        return f"/{self.namespace}/{self.method_name.lower()}"
+        return f"/{self.service_slug}/{self.method_slug}"
 
     @property
     def expected_request_body(self) -> dict[str, str]:
-        if self.in_type == "void":
+        if self.control == "send":
             return {}
-        return {self.method_name.lower(): self.sim_arg}
+        return {self.method_slug: self.sim_arg}
 
     @property
     def test_id(self) -> str:
@@ -54,54 +64,46 @@ class ActuationActionCase:
 
 
 def _build_actuation_cases() -> list[ActuationActionCase]:
-    """Derive every actuation click case directly from the data-driven UI_SERVICES catalog."""
     cases: list[ActuationActionCase] = []
-    for svc in UI_SERVICES:
-        for method in svc.methods:
-            if method.is_set_mode:
-                for label, arg in (
-                    ("DISARM", "1"),
-                    ("ARM", "2"),
-                    ("LAUNCH", "3"),
-                    ("ABORT", "64"),
-                ):
-                    cases.append(
-                        ActuationActionCase(
-                            service_name=svc.service_name,
-                            method_name=method.name,
-                            in_type=method.in_type,
-                            sim_method=method.effective_sim_method,
-                            button_semantic_suffix=label,
-                            sim_arg=arg,
-                        )
-                    )
-            elif method.is_valve:
-                for label, arg in (("OPEN", "1"), ("CLOSE", "0")):
-                    cases.append(
-                        ActuationActionCase(
-                            service_name=svc.service_name,
-                            method_name=method.name,
-                            in_type=method.in_type,
-                            sim_method=method.effective_sim_method,
-                            button_semantic_suffix=label,
-                            sim_arg=arg,
-                        )
-                    )
+    for service in UI_SERVICES:
+        for method in service.methods:
+            if method.control == "buttons":
+                choices = [(option.label, str(option.value), option.confirm) for option in method.options]
+            elif method.control == "text":
+                choices = [(SEND_SUFFIX, TEXT_CONTROL_SAMPLE, method.confirm)]
             else:
+                choices = [(SEND_SUFFIX, "", method.confirm)]
+            for suffix, sim_arg, confirm in choices:
                 cases.append(
                     ActuationActionCase(
-                        service_name=svc.service_name,
+                        service_name=service.name,
+                        service_slug=service.slug,
                         method_name=method.name,
-                        in_type=method.in_type,
-                        sim_method=method.effective_sim_method,
-                        button_semantic_suffix="SEND",
-                        sim_arg="",
+                        method_slug=method.slug,
+                        control=method.control,
+                        button_semantic_suffix=suffix,
+                        sim_arg=sim_arg,
+                        confirm=confirm,
                     )
                 )
     return cases
 
 
 ALL_ACTUATION_CASES: list[ActuationActionCase] = _build_actuation_cases()
+SERVICES_WITH_METHODS: list[str] = list(dict.fromkeys(case.service_name for case in ALL_ACTUATION_CASES))
+
+
+def _prepare_click(page: Page, case: ActuationActionCase) -> Locator:
+    if case.control == "text":
+        text_box = method_input(page, case.service_name, case.method_name)
+        text_box.scroll_into_view_if_needed(timeout=10_000)
+        # Flutter web ignores a DOM value set by fill(); it only sees real key events.
+        text_box.click()
+        page.keyboard.type(case.sim_arg)
+    button = service_action_button(page, case.service_name, case.method_name, case.button_semantic_suffix)
+    button.scroll_into_view_if_needed(timeout=10_000)
+    expect(button).to_be_visible(timeout=10_000)
+    return button
 
 
 def _click_and_verify_actuation(
@@ -109,25 +111,17 @@ def _click_and_verify_actuation(
     page: Page,
     case: ActuationActionCase,
 ) -> None:
-    button = service_action_button(
-        page,
-        case.service_name,
-        case.method_name,
-        case.button_semantic_suffix,
-    )
-    button.scroll_into_view_if_needed(timeout=10_000)
-    expect(button).to_be_visible(timeout=10_000)
-
-    # 1. Capture exact simulator log byte offset BEFORE clicking
+    button = _prepare_click(page, case)
     offset = e2e_stack.sim_log_offset()
 
-    # 2. Click and capture the exact HTTP POST request/response (eliminating stale UI races)
     expected_path = case.expected_http_path
     with page.expect_response(
         lambda r: r.url.endswith(expected_path) and r.request.method == "POST",
         timeout=15_000,
     ) as resp_info:
         button.click()
+        if case.confirm:
+            confirm_dialog_button(page, CONFIRM_SEND_LABEL).click()
 
     resp = resp_info.value
     assert resp.status == 200, (
@@ -141,80 +135,45 @@ def _click_and_verify_actuation(
         f"{case.test_id}: expected JSON response {{'result': True}}, got {resp.json()!r}"
     )
 
-    # 3. Verify simulator log slice contains EXACTLY 1 matching RPC (no double-fires/collaterals)
     e2e_stack.assert_exact_sim_rpc(
         sim_service=case.service_name,
-        sim_method=case.sim_method,
+        sim_method=case.method_name,
         sim_arg=case.sim_arg,
         start_offset=offset,
         timeout=8.0,
     )
 
-    # 4. Verify UI result renders 'true'
     expect_method_result(page, case.service_name, case.method_name, "true", timeout=15_000)
 
 
-def test_engineservice_setmode_all_modes_e2e(
+@pytest.mark.parametrize("service_name", SERVICES_WITH_METHODS)
+def test_every_control_of_a_service_reaches_the_ecu_e2e(
+    e2e_stack: FullE2EStack,
+    page: Page,
+    service_name: str,
+) -> None:
+    """Click every button the manifest gives this service (confirming where required); verify HTTP + simulator + UI."""
+    login_as_admin(page, e2e_stack.base_url)
+    for case in ALL_ACTUATION_CASES:
+        if case.service_name == service_name:
+            _click_and_verify_actuation(e2e_stack, page, case)
+
+
+def test_cancelling_the_confirm_dialog_sends_nothing_e2e(
     e2e_stack: FullE2EStack,
     page: Page,
 ) -> None:
-    """Click DISARM (1), ARM (2), LAUNCH (3), ABORT (64) and verify HTTP + simulator + UI."""
-    assert len(ALL_ACTUATION_CASES) == 21
+    """Cancel on a confirm dialog sends no HTTP request and no SOME/IP call."""
+    case = next(case for case in ALL_ACTUATION_CASES if case.confirm)
     login_as_admin(page, e2e_stack.base_url)
+    button = _prepare_click(page, case)
+    posts: list[Request] = []
+    page.on("request", lambda request: posts.append(request) if request.method == "POST" else None)
+    offset = e2e_stack.sim_log_offset()
 
-    engine_cases = [c for c in ALL_ACTUATION_CASES if c.service_name == "EngineService"]
-    assert [(c.button_semantic_suffix, c.sim_arg) for c in engine_cases] == [
-        ("DISARM", "1"),
-        ("ARM", "2"),
-        ("LAUNCH", "3"),
-        ("ABORT", "64"),
-    ]
-    for case in engine_cases:
-        _click_and_verify_actuation(e2e_stack, page, case)
+    button.click()
+    confirm_dialog_button(page, CONFIRM_CANCEL_LABEL).click()
+    page.wait_for_timeout(NO_REQUEST_WAIT_MS)
 
-
-def test_servoservice_all_five_valves_open_and_close_e2e(
-    e2e_stack: FullE2EStack,
-    page: Page,
-) -> None:
-    """Click OPEN (1) and CLOSE (0) for all 5 ServoService valves and verify HTTP + sim + UI."""
-    login_as_admin(page, e2e_stack.base_url)
-
-    servo_cases = [c for c in ALL_ACTUATION_CASES if c.service_name == "ServoService"]
-    assert len(servo_cases) == 10  # 5 valves x (OPEN, CLOSE)
-    for case in servo_cases:
-        _click_and_verify_actuation(e2e_stack, page, case)
-
-
-def test_secservoservice_both_ethanol_valves_open_and_close_e2e(
-    e2e_stack: FullE2EStack,
-    page: Page,
-) -> None:
-    """Click OPEN (1) and CLOSE (0) for SetEtanolMainValve and SetEthanolVentValve."""
-    login_as_admin(page, e2e_stack.base_url)
-
-    secservo_cases = [c for c in ALL_ACTUATION_CASES if c.service_name == "SecServoService"]
-    assert len(secservo_cases) == 4  # 2 valves x (OPEN, CLOSE)
-    for case in secservo_cases:
-        _click_and_verify_actuation(e2e_stack, page, case)
-
-
-def test_primerservice_and_fileloggerapp_void_methods_e2e(
-    e2e_stack: FullE2EStack,
-    page: Page,
-) -> None:
-    """Click SEND for PrimerService.StartPrime and FileLoggerApp.Start/Stop."""
-    login_as_admin(page, e2e_stack.base_url)
-
-    void_cases = [
-        c
-        for c in ALL_ACTUATION_CASES
-        if c.service_name in ("PrimerService", "FileLoggerApp")
-    ]
-    assert {(c.service_name, c.method_name) for c in void_cases} == {
-        ("PrimerService", "StartPrime"),
-        ("FileLoggerApp", "Start"),
-        ("FileLoggerApp", "Stop"),
-    }
-    for case in void_cases:
-        _click_and_verify_actuation(e2e_stack, page, case)
+    assert [request.url for request in posts] == []
+    e2e_stack.assert_no_sim_rpcs(start_offset=offset)

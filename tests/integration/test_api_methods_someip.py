@@ -1,4 +1,4 @@
-"""Integration tests for every HTTP POST RPC endpoint across all 8 SOME/IP RPC services.
+"""Integration tests for every HTTP POST RPC endpoint of every manifest service with methods.
 
 Exercises the REAL ``srp-simulations`` (127.0.0.2) <-> REAL ``srp-app`` (127.0.0.1)
 stack over UDP SOME/IP and asserts both the HTTP response contract and that
@@ -14,9 +14,33 @@ from typing import Any
 import httpx
 import pytest
 
+from tests import manifest_helpers
 from tests.conftest import LiveSomeIpStack
 
 pytestmark = [pytest.mark.integration, pytest.mark.someip]
+
+TEXT_CONTROL_SAMPLE = 1
+
+
+def _manifest_method_calls() -> list[Any]:
+    """One accepted call per option (buttons), one {} (send), one sample value (text), for every manifest method."""
+    calls = []
+    for service in manifest_helpers.services_with_methods():
+        for method in service.methods:
+            path = f"/{service.slug}/{method.slug}"
+            if method.control == "send":
+                values: list[tuple[str, Any]] = [("send", None)]
+            elif method.control == "buttons":
+                values = [(option.label, option.value) for option in method.options]
+            else:
+                values = [("text", TEXT_CONTROL_SAMPLE)]
+            for label, value in values:
+                payload = {} if value is None else {method.slug: value}
+                arg = "" if value is None else str(value)
+                calls.append(
+                    pytest.param(path, payload, service.name, method.name, arg, id=f"{service.name}.{method.name}-{label}")
+                )
+    return calls
 
 
 def _rpc_log_pattern(sim_service: str, sim_method: str, sim_arg: str = "") -> re.Pattern[str]:
@@ -397,3 +421,23 @@ async def test_concurrent_rpc_calls_multiplexed_on_same_service(
             f"Expected exactly 1 match for {pattern.pattern!r}, got {len(matches)}.\n"
             f"New logs:\n{new_logs[-2000:]}"
         )
+
+
+@pytest.mark.parametrize("path, payload, sim_service, sim_method, sim_arg", _manifest_method_calls())
+async def test_every_manifest_method_and_option_reaches_the_ecu(
+    live_someip_stack: LiveSomeIpStack,
+    path: str,
+    payload: dict[str, Any],
+    sim_service: str,
+    sim_method: str,
+    sim_arg: str,
+) -> None:
+    """Routes come from the definition: a method added upstream (e.g. FcRadioService GSE valves) is callable."""
+    await _post_and_verify_rpc(
+        live_someip_stack,
+        path=path,
+        payload=payload,
+        sim_service=sim_service,
+        sim_method=sim_method,
+        sim_arg=sim_arg,
+    )

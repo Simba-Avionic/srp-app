@@ -10,6 +10,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY codegen/ codegen/
+COPY generated/ generated/
 COPY api/ api/
 COPY proxy/ proxy/
 

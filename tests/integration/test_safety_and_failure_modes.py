@@ -537,36 +537,6 @@ class TestSafetyUnderLoadAndValidation:
             recovery = await client.post(endpoint, json={field: 1})
             _assert_strict_true_rpc(recovery, f"Post-fuzz recovery {endpoint}")
 
-    async def test_domain_invalid_uint8_float_and_bool_coercion_characterization(
-        self, safety_live_stack: LiveSomeIpStack
-    ) -> None:
-        """Characterizes current unsafe coercion: 99, 1.5, True, False are coerced via int() and sent."""
-        cases: list[tuple[Any, str]] = [
-            (99, "99"),      # Domain-invalid uint8 mode (valid set is {1, 2, 3, 64})
-            (1.5, "1"),      # Float silently truncated via int(1.5) -> 1
-            (True, "1"),     # Bool silently coerced via int(True) -> 1
-            (False, "0"),    # Bool silently coerced via int(False) -> 0
-        ]
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=15.0
-        ) as client:
-            for raw_val, expected_wire_arg in cases:
-                offset = safety_live_stack.sim.log_offset()
-                resp = await client.post("/engineservice/setmode", json={"setmode": raw_val})
-                _assert_strict_true_rpc(resp, f"Characterization SetMode({raw_val!r})")
-                await safety_live_stack.sim.await_log(
-                    re.compile(
-                        rf"\bEngineService\.SetMode\({re.escape(expected_wire_arg)}\) called from 127\.0\.0\.1"
-                    ),
-                    timeout=5.0,
-                    start_offset=offset,
-                )
-
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN VALIDATION BUG: domain-invalid uint8 (99), floats (1.5), and bools (True/False) are silently coerced and transmitted instead of HTTP 422",
-    )
     @pytest.mark.parametrize(
         "endpoint, payload",
         [
@@ -596,19 +566,16 @@ class TestSafetyUnderLoadAndValidation:
         endpoint: str,
         payload: dict[str, Any],
     ) -> None:
-        """Target rewrite contract: domain-invalid uint8, floats, and bools must be rejected with HTTP 422."""
+        """Values that are not an option, floats and bools are rejected with 422 before anything is sent."""
         async with httpx.AsyncClient(
             base_url=safety_live_stack.base_url, timeout=10.0
         ) as client:
+            offset = safety_live_stack.sim.log_offset()
             resp = await client.post(endpoint, json=payload, headers=_optional_auth_headers())
         _fail_if_auth_blocked(resp, endpoint)
-        assert resp.status_code == 422
+        assert (resp.status_code, set(resp.json())) == (422, {"error"})
+        assert "called from 127.0.0.1" not in safety_live_stack.sim.read_logs(start_offset=offset)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN VALIDATION BUG: routers catch raw serialization/TypeError exceptions and return HTTP 500 instead of 422 Unprocessable Entity",
-    )
     @pytest.mark.parametrize(
         "endpoint, payload",
         [
@@ -627,13 +594,15 @@ class TestSafetyUnderLoadAndValidation:
         endpoint: str,
         payload: dict[str, Any],
     ) -> None:
-        """Target rewrite contract: invalid RPC payloads should be rejected with HTTP 422."""
+        """Out-of-range, non-numeric, missing, extra and null values are rejected with 422 {"error"}."""
         async with httpx.AsyncClient(
             base_url=safety_live_stack.base_url, timeout=10.0
         ) as client:
+            offset = safety_live_stack.sim.log_offset()
             resp = await client.post(endpoint, json=payload, headers=_optional_auth_headers())
         _fail_if_auth_blocked(resp, endpoint)
-        assert resp.status_code == 422
+        assert (resp.status_code, set(resp.json())) == (422, {"error"})
+        assert "called from 127.0.0.1" not in safety_live_stack.sim.read_logs(start_offset=offset)
 
     async def test_pyrotechnic_void_post_currently_actuates_without_auth_or_interlock(
         self, safety_live_stack: LiveSomeIpStack

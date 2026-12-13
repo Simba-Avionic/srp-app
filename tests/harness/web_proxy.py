@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -17,13 +16,9 @@ from multidict import CIMultiDict
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_NGINX_TEMPLATE = REPO_ROOT / "desktop" / "nginx" / "nginx.conf.template"
 DEFAULT_STATIC_DIR = REPO_ROOT / "desktop" / "build" / "web"
-
-_API_LOCATION_RE = re.compile(
-    r"location\s+~\s+(\S+)\s*\{[^}]*proxy_pass\s+http://proxy_backend\s*;",
-    re.DOTALL,
-)
+# Mirrors `location = /admin` in desktop/nginx/nginx.conf.template.
+FLUTTER_ADMIN_ROUTE = "/admin"
 
 _HOP_BY_HOP_HEADERS = frozenset(
     {
@@ -39,31 +34,6 @@ _HOP_BY_HOP_HEADERS = frozenset(
         "content-length",
     }
 )
-
-
-def parse_nginx_api_regex(template_path: Path | None = None) -> re.Pattern[str]:
-    """Parse the API location regex directly from ``desktop/nginx/nginx.conf.template``.
-
-    Raises ``FileNotFoundError`` if the template is missing and ``ValueError`` if the
-    API ``location ~`` block proxying to ``http://proxy_backend`` cannot be parsed.
-    """
-    path = Path(template_path) if template_path is not None else DEFAULT_NGINX_TEMPLATE
-    if not path.is_file():
-        raise FileNotFoundError(f"nginx template not found: {path}")
-
-    content = path.read_text(encoding="utf-8")
-    match = _API_LOCATION_RE.search(content)
-    if match is None:
-        raise ValueError(
-            f"Could not parse API `location ~ <regex> {{ ... proxy_pass http://proxy_backend; }}` "
-            f"block from {path}"
-        )
-    try:
-        return re.compile(match.group(1))
-    except re.error as exc:
-        raise ValueError(
-            f"Invalid API location regex {match.group(1)!r} in {path}: {exc}"
-        ) from exc
 
 
 def _filter_headers(
@@ -131,10 +101,10 @@ class SrpWebProxyServer:
     """Async/threaded aiohttp reverse proxy matching the production nginx web container.
 
     Supports:
-    - All 17 SOME/IP service HTTP prefixes + ``/save`` parsed from ``nginx.conf.template``
+    - ``try_files $uri $uri/ @backend``: a static file of the web build wins, every other path goes to the backend
     - ``/socket.io/`` HTTP long-polling AND bidirectional WebSocket upgrades
     - ``/config.json`` returning ``{"adminPassword": "<configured_password>"}``
-    - Static file serving from ``desktop/build/web`` with SPA fallback to ``index.html``
+    - Static file serving from ``desktop/build/web`` (``index.html`` for a directory)
     """
 
     def __init__(
@@ -144,7 +114,6 @@ class SrpWebProxyServer:
         admin_password: str = "srp-admin",
         host: str = "127.0.0.1",
         port: int = 0,
-        nginx_template_path: Path | None = None,
     ) -> None:
         self.backend_base_url = backend_base_url.rstrip("/")
         self.static_dir = (
@@ -154,7 +123,6 @@ class SrpWebProxyServer:
         self.host = host
         self._requested_port = port
         self.port: int = port
-        self.api_regex = parse_nginx_api_regex(nginx_template_path)
 
         self._app: web.Application | None = None
         self._runner: web.AppRunner | None = None
@@ -358,28 +326,20 @@ class SrpWebProxyServer:
 
         return downstream_ws
 
-    def _serve_static(self, request: web.Request) -> web.StreamResponse:
+    def _static_file(self, request: web.Request) -> Path | None:
+        """Mirror nginx ``try_files $uri $uri/``: the file itself, or a directory's index.html."""
         if request.method not in ("GET", "HEAD"):
-            raise web.HTTPMethodNotAllowed(request.method, ["GET", "HEAD"])
-
-        rel_path = request.path.lstrip("/")
+            return None
         static_root = self.static_dir
-
-        if rel_path:
-            candidate = (static_root / rel_path).resolve()
-            if not candidate.is_relative_to(static_root):
-                raise web.HTTPForbidden()
-            if candidate.is_file():
-                return web.FileResponse(candidate)
-            if candidate.is_dir():
-                dir_index = candidate / "index.html"
-                if dir_index.is_file():
-                    return web.FileResponse(dir_index)
-
-        index_html = static_root / "index.html"
-        if index_html.is_file():
-            return web.FileResponse(index_html)
-        raise web.HTTPNotFound(text=f"Static file not found: {request.path}")
+        candidate = (static_root / request.path.lstrip("/")).resolve()
+        if not candidate.is_relative_to(static_root):
+            raise web.HTTPForbidden()
+        if candidate.is_file():
+            return candidate
+        dir_index = candidate / "index.html"
+        if candidate.is_dir() and dir_index.is_file():
+            return dir_index
+        return None
 
     async def _handle_request(self, request: web.Request) -> web.StreamResponse:
         path = request.path
@@ -394,12 +354,15 @@ class SrpWebProxyServer:
                 return await self._proxy_websocket(request)
             return await self._proxy_http(request)
 
-        if self.api_regex.match(path):
-            if is_ws_upgrade:
-                return await self._proxy_websocket(request)
-            return await self._proxy_http(request)
+        if path == FLUTTER_ADMIN_ROUTE:
+            return web.FileResponse(self.static_dir / "index.html")
 
-        return self._serve_static(request)
+        static_file = self._static_file(request)
+        if static_file is not None:
+            return web.FileResponse(static_file)
+        if is_ws_upgrade:
+            return await self._proxy_websocket(request)
+        return await self._proxy_http(request)
 
     async def astart(self) -> SrpWebProxyServer:
         """Start the aiohttp reverse proxy on the current asyncio event loop."""

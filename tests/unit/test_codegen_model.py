@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from codegen.definitions import load_definitions
+from codegen.model import Manifest, ManifestError, build_manifest, dump_manifest, load_manifest
+from codegen.overlay import load_overlay
+
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SUBMODULE_SOMEIP = REPO_ROOT / "system_definition" / "someip"
+REPO_OVERLAY = REPO_ROOT / "srp_app.json"
+COMMIT = "test-commit"
+
+
+def make_service(service_id: int, methods: dict[str, Any] | None = None, events: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"service_id": service_id, "methods": methods or {}, "events": events or {}}
+
+
+def make_event(event_id: int, type_name: str = "uint8") -> dict[str, Any]:
+    return {"id": event_id, "data_structure": {"out": {"type": type_name}}}
+
+
+def make_method(method_id: int, in_type: str) -> dict[str, Any]:
+    return {"id": method_id, "data_structure": {"in": {"type": in_type}}}
+
+
+def make_manifest(tmp_path: Path, files: dict[str, dict[str, Any]], overlay: dict[str, Any] | None = None) -> Manifest:
+    root = tmp_path / "someip"
+    root.mkdir()
+    for name, document in files.items():
+        (root / name).write_text(json.dumps(document), encoding="utf-8")
+    overlay_path = tmp_path / "srp_app.json"
+    overlay_path.write_text(json.dumps(overlay or {}), encoding="utf-8")
+    return build_manifest(load_definitions(root), load_overlay(overlay_path), COMMIT)
+
+
+def make_repo_manifest() -> Manifest:
+    overlay = load_overlay(REPO_OVERLAY)
+    return build_manifest(load_definitions(SUBMODULE_SOMEIP, overlay.known_definition_defects), overlay, COMMIT)
+
+
+def test_should_number_client_ports_from_the_base_in_service_id_order_when_files_list_them_otherwise(tmp_path: Path):
+    # given
+    files = {"a.json": {"someip": {"High": make_service(700)}}, "b.json": {"someip": {"Low": make_service(600)}}}
+    overlay = {"client_port_base": 20000}
+    expected = [("Low", 600, 20000), ("High", 700, 20001)]
+
+    # when
+    manifest = make_manifest(tmp_path, files, overlay)
+
+    # then
+    assert [(service.name, service.id, service.client_port) for service in manifest.services] == expected
+
+
+def test_should_use_the_lowest_event_id_as_eventgroup_when_the_service_has_events(tmp_path: Path):
+    # given
+    files = {
+        "a.json": {
+            "someip": {
+                "Sensors": make_service(600, events={"late": make_event(0x8005), "early": make_event(0x8002)}),
+                "Commands": make_service(601, methods={"Go": make_method(1, "void")}),
+            }
+        }
+    }
+    expected = {"Sensors": 0x8002, "Commands": None}
+
+    # when
+    manifest = make_manifest(tmp_path, files)
+
+    # then
+    assert {service.name: service.eventgroup_id for service in manifest.services} == expected
+
+
+def test_should_default_to_send_for_void_input_and_text_otherwise_when_the_overlay_names_no_control(tmp_path: Path):
+    # given
+    files = {"a.json": {"someip": {"S": make_service(600, methods={"Go": make_method(1, "void"), "Set": make_method(2, "int16")})}}}
+    expected = {"Go": "send", "Set": "text"}
+
+    # when
+    manifest = make_manifest(tmp_path, files)
+
+    # then
+    assert {method.name: method.control for method in manifest.services[0].methods} == expected
+
+
+def test_should_refuse_a_method_when_its_input_is_a_struct(tmp_path: Path):
+    # given
+    files = {
+        "a.json": {
+            "data_structure": {"Point": {"x": "float32"}},
+            "someip": {"S": make_service(600, methods={"Move": make_method(1, "Point")})},
+        }
+    }
+    expected = "srp_app.json services.S.methods.Move.control: text needs a primitive input, got Point"
+
+    # when
+    with pytest.raises(ManifestError) as error:
+        make_manifest(tmp_path, files)
+
+    # then
+    assert str(error.value) == expected
+
+
+def test_should_write_sorted_keys_two_space_indent_and_a_trailing_newline_when_dumping():
+    # given
+    manifest = make_repo_manifest()
+    text = dump_manifest(manifest)
+    expected = json.dumps(json.loads(text), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+    # when
+    dumped_again = dump_manifest(make_repo_manifest())
+
+    # then
+    assert dumped_again == expected
+
+
+def test_should_read_back_an_equal_manifest_when_loading_a_dump(tmp_path: Path):
+    # given
+    expected = make_repo_manifest()
+    path = tmp_path / "system.json"
+    path.write_text(dump_manifest(expected), encoding="utf-8")
+
+    # when
+    loaded = load_manifest(path)
+
+    # then
+    assert loaded == expected

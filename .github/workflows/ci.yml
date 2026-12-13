@@ -8,6 +8,10 @@ on:
       - main
   workflow_dispatch:
 
+# Fork PRs get neither SIMBA_REPO_TOKEN nor access to the private system_definition submodule
+# (or srp-simulations). For them python-unit checks out without submodules and skips the
+# generated-file check, and the jobs that need the definitions are skipped outright.
+
 permissions:
   contents: read
 
@@ -20,23 +24,22 @@ jobs:
     name: Python unit & wire contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: srp-app
+    env:
+      HAS_DEFINITIONS: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
-      - name: Checkout srp-app
+      - name: Checkout srp-app with the system_definition submodule (not on fork PRs)
         uses: actions/checkout@v4
         with:
-          path: srp-app
-
-      - name: Checkout system_definition (required on push & same-repo PRs)
-        id: checkout_sysdef
-        uses: actions/checkout@v4
-        continue-on-error: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        with:
-          repository: Simba-Avionic/system_definition
-          path: system_definition
+          submodules: ${{ env.HAS_DEFINITIONS }}
           token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
+
+      - name: Require system_definition on non-fork runs
+        if: env.HAS_DEFINITIONS == 'true'
+        run: |
+          if ! ls system_definition/someip/*/*.json > /dev/null 2>&1; then
+            echo "ERROR: system_definition/someip is missing on a non-fork run" >&2
+            exit 1
+          fi
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -44,38 +47,66 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: |
-            srp-app/requirements.txt
-            srp-app/requirements-dev.txt
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install Python test dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Check generated files are up to date
+        if: env.HAS_DEFINITIONS == 'true'
+        run: make generate-check
+
       - name: Run unit tests
         env:
           CI: "true"
+        run: pytest tests/unit -v
+
+  lint:
+    name: Python lint & types (codegen, api, proxy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout srp-app
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install Python dependencies
         run: |
-          if [ -d "${{ github.workspace }}/system_definition/someip" ]; then
-            export SYSTEM_DEFINITION_DIR="${{ github.workspace }}/system_definition"
-          elif [ "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}" = "true" ]; then
-            echo "ERROR: system_definition/someip missing on non-fork run" >&2
-            exit 1
-          fi
-          pytest tests/unit -v
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Ruff (lint + format check)
+        run: make lint
+
+      - name: Mypy
+        run: make type-check
 
   python-someip-integration:
     name: SOME/IP 17-service integration & safety
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
         working-directory: srp-app
     steps:
-      - name: Checkout srp-app
+      - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
           path: srp-app
+          submodules: true
+          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
       - name: Checkout srp-simulations
         uses: actions/checkout@v4
@@ -84,12 +115,10 @@ jobs:
           path: srp-simulations
           token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
-      - name: Checkout system_definition
-        uses: actions/checkout@v4
-        with:
-          repository: Simba-Avionic/system_definition
-          path: system_definition
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
+      # srp-simulations reads ../system_definition; point it at the submodule so both sides use the pinned commit.
+      - name: Link system_definition next to srp-simulations
+        working-directory: ${{ github.workspace }}
+        run: ln -s srp-app/system_definition system_definition
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -117,7 +146,6 @@ jobs:
         env:
           CI: "true"
           SRP_SIMULATIONS_DIR: ${{ github.workspace }}/srp-simulations
-          SYSTEM_DEFINITION_DIR: ${{ github.workspace }}/system_definition
         run: |
           mkdir -p test-results
           pytest tests/integration -v --basetemp=test-results/integration-tmp
@@ -226,16 +254,19 @@ jobs:
     name: Playwright Chromium full-stack E2E
     needs:
       - flutter-test-and-build
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
       run:
         working-directory: srp-app
     steps:
-      - name: Checkout srp-app
+      - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
           path: srp-app
+          submodules: true
+          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
       - name: Checkout srp-simulations
         uses: actions/checkout@v4
@@ -244,12 +275,10 @@ jobs:
           path: srp-simulations
           token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
-      - name: Checkout system_definition
-        uses: actions/checkout@v4
-        with:
-          repository: Simba-Avionic/system_definition
-          path: system_definition
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
+      # srp-simulations reads ../system_definition; point it at the submodule so both sides use the pinned commit.
+      - name: Link system_definition next to srp-simulations
+        working-directory: ${{ github.workspace }}
+        run: ln -s srp-app/system_definition system_definition
 
       - name: Download Flutter Web build artifact
         uses: actions/download-artifact@v4
@@ -286,7 +315,6 @@ jobs:
         env:
           CI: "true"
           SRP_SIMULATIONS_DIR: ${{ github.workspace }}/srp-simulations
-          SYSTEM_DEFINITION_DIR: ${{ github.workspace }}/system_definition
           SRP_LOGS_DIR: ${{ github.workspace }}/srp-app/logs
         run: pytest tests/e2e_web -v --timeout=180
 

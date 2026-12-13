@@ -27,7 +27,7 @@
         "setmode": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setmode: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -36,7 +36,7 @@
         "service": "EngineService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -63,7 +63,7 @@
         "unexpected": "not-a-number"
       },
       "response": {
-        "error": "FcFileLoggerAppManager.Start() got an unexpected keyword argument 'unexpected'"
+        "error": "start takes no input; send {}, got keys ['unexpected']"
       },
       "sd_method": {
         "in_type": "void",
@@ -72,7 +72,7 @@
         "service": "FcFileLoggerApp"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -99,7 +99,7 @@
         "unexpected": "not-a-number"
       },
       "response": {
-        "error": "FcFileLoggerAppManager.Stop() got an unexpected keyword argument 'unexpected'"
+        "error": "stop takes no input; send {}, got keys ['unexpected']"
       },
       "sd_method": {
         "in_type": "void",
@@ -108,7 +108,83 @@
         "service": "FcFileLoggerApp"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
+    },
+    {
+      "kind": "valid",
+      "path": "/fcradioservice/setgseoxidizerfillvalve",
+      "request": {
+        "setgseoxidizerfillvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetGSEOxidizerFillValve",
+        "out_type": "bool",
+        "service": "FcRadioService"
+      },
+      "simulator_log": [
+        "INFO FcRadioService.SetGSEOxidizerFillValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/fcradioservice/setgseoxidizerfillvalve",
+      "request": {
+        "setgseoxidizerfillvalve": "not-a-number"
+      },
+      "response": {
+        "error": "setgseoxidizerfillvalve: 'not-a-number' is not an integer"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetGSEOxidizerFillValve",
+        "out_type": "bool",
+        "service": "FcRadioService"
+      },
+      "simulator_log": [],
+      "status": 422
+    },
+    {
+      "kind": "valid",
+      "path": "/fcradioservice/setgsepfsfillvalve",
+      "request": {
+        "setgsepfsfillvalve": 1
+      },
+      "response": {
+        "result": true
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetGSEPFSFillValve",
+        "out_type": "bool",
+        "service": "FcRadioService"
+      },
+      "simulator_log": [
+        "INFO FcRadioService.SetGSEPFSFillValve(1) called from 127.0.0.1"
+      ],
+      "status": 200
+    },
+    {
+      "kind": "malformed",
+      "path": "/fcradioservice/setgsepfsfillvalve",
+      "request": {
+        "setgsepfsfillvalve": "not-a-number"
+      },
+      "response": {
+        "error": "setgsepfsfillvalve: 'not-a-number' is not an integer"
+      },
+      "sd_method": {
+        "in_type": "uint8",
+        "method": "SetGSEPFSFillValve",
+        "out_type": "bool",
+        "service": "FcRadioService"
+      },
+      "simulator_log": [],
+      "status": 422
     },
     {
       "kind": "valid",
@@ -135,7 +211,7 @@
         "unexpected": "not-a-number"
       },
       "response": {
-        "error": "FileLoggerAppManager.Start() got an unexpected keyword argument 'unexpected'"
+        "error": "start takes no input; send {}, got keys ['unexpected']"
       },
       "sd_method": {
         "in_type": "void",
@@ -144,7 +220,7 @@
         "service": "FileLoggerApp"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -171,7 +247,7 @@
         "unexpected": "not-a-number"
       },
       "response": {
-        "error": "FileLoggerAppManager.Stop() got an unexpected keyword argument 'unexpected'"
+        "error": "stop takes no input; send {}, got keys ['unexpected']"
       },
       "sd_method": {
         "in_type": "void",
@@ -180,7 +256,7 @@
         "service": "FileLoggerApp"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -209,7 +285,7 @@
         "setmode": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setmode: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -218,7 +294,7 @@
         "service": "MainService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -245,7 +321,7 @@
         "unexpected": "not-a-number"
       },
       "response": {
-        "error": "PrimerServiceManager.StartPrime() got an unexpected keyword argument 'unexpected'"
+        "error": "startprime takes no input; send {}, got keys ['unexpected']"
       },
       "sd_method": {
         "in_type": "void",
@@ -254,7 +330,7 @@
         "service": "PrimerService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -281,7 +357,7 @@
         "unexpected": "not-a-number"
       },
       "response": {
-        "error": "RecoveryServiceManager.OpenReefedParachute() got an unexpected keyword argument 'unexpected'"
+        "error": "openreefedparachute takes no input; send {}, got keys ['unexpected']"
       },
       "sd_method": {
         "in_type": "void",
@@ -290,7 +366,7 @@
         "service": "RecoveryService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -317,7 +393,7 @@
         "unexpected": "not-a-number"
       },
       "response": {
-        "error": "RecoveryServiceManager.UnreefeParachute() got an unexpected keyword argument 'unexpected'"
+        "error": "unreefeparachute takes no input; send {}, got keys ['unexpected']"
       },
       "sd_method": {
         "in_type": "void",
@@ -326,7 +402,7 @@
         "service": "RecoveryService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -355,7 +431,7 @@
         "setetanolmainvalve": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setetanolmainvalve: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -364,7 +440,7 @@
         "service": "SecServoService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -393,7 +469,7 @@
         "setethanolventvalve": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setethanolventvalve: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -402,7 +478,7 @@
         "service": "SecServoService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -431,7 +507,7 @@
         "setoxidizerdumpvalve": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setoxidizerdumpvalve: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -440,7 +516,7 @@
         "service": "ServoService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -469,7 +545,7 @@
         "setoxidizermainvalve": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setoxidizermainvalve: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -478,7 +554,7 @@
         "service": "ServoService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -507,7 +583,7 @@
         "setoxidizerventvalve": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setoxidizerventvalve: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -516,7 +592,7 @@
         "service": "ServoService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -545,7 +621,7 @@
         "setpressurefeedmainvalve": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setpressurefeedmainvalve: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -554,7 +630,7 @@
         "service": "ServoService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "valid",
@@ -583,7 +659,7 @@
         "setpressurefeedventvalve": "not-a-number"
       },
       "response": {
-        "error": "invalid literal for int() with base 10: 'not-a-number'"
+        "error": "setpressurefeedventvalve: 'not-a-number' is not an integer"
       },
       "sd_method": {
         "in_type": "uint8",
@@ -592,7 +668,7 @@
         "service": "ServoService"
       },
       "simulator_log": [],
-      "status": 500
+      "status": 422
     },
     {
       "kind": "unknown_route",
@@ -614,6 +690,12 @@
       "post"
     ],
     "/fcfileloggerapp/stop": [
+      "post"
+    ],
+    "/fcradioservice/setgseoxidizerfillvalve": [
+      "post"
+    ],
+    "/fcradioservice/setgsepfsfillvalve": [
       "post"
     ],
     "/fileloggerapp/start": [
@@ -675,8 +757,5 @@
     ]
   },
   "routes_without_sd_method": [],
-  "sd_methods_without_route": [
-    "/fcradioservice/setgseoxidizerfillvalve",
-    "/fcradioservice/setgsepfsfillvalve"
-  ]
+  "sd_methods_without_route": []
 }

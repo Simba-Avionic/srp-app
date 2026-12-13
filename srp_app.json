@@ -1,9 +1,5 @@
 {
-  "network": {
-    "sd_multicast_ip": "224.224.224.245",
-    "sd_port": 30490,
-    "client_port_base": 10319
-  },
+  "client_port_base": 10319,
   "known_definition_defects": [
     "someip.MainService.NewHBStatus"
   ],

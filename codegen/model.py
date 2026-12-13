@@ -27,12 +27,6 @@ class ManifestError(ValueError):
 
 
 @dataclass(frozen=True)
-class NetworkSpec:
-    sd_multicast_ip: str
-    sd_port: int
-
-
-@dataclass(frozen=True)
 class MethodSpec:
     name: str
     slug: str
@@ -70,25 +64,20 @@ class ServiceSpec:
 @dataclass(frozen=True)
 class Manifest:
     system_definition_commit: str
-    network: NetworkSpec
     structs: dict[str, tuple[tuple[str, str], ...]]
     services: tuple[ServiceSpec, ...]
 
 
 def build_manifest(definitions: Definitions, overlay: Overlay, commit: str) -> Manifest:
     _check_overlay_names(definitions, overlay)
-    network = overlay.network
-    last_port = network.client_port_base + len(definitions.services) - 1
-    if last_port > MAX_PORT:
-        raise ManifestError(f"network.client_port_base {network.client_port_base} leaves no room for {len(definitions.services)} services")
-    if network.client_port_base <= network.sd_port <= last_port:
-        raise ManifestError(f"client ports {network.client_port_base}-{last_port} overlap network.sd_port {network.sd_port}")
+    base = overlay.client_port_base
+    if base + len(definitions.services) - 1 > MAX_PORT:
+        raise ManifestError(f"srp_app.json client_port_base {base} leaves no room for {len(definitions.services)} services")
     return Manifest(
         system_definition_commit=commit,
-        network=NetworkSpec(sd_multicast_ip=network.sd_multicast_ip, sd_port=network.sd_port),
         structs=dict(sorted(definitions.structs.items())),
         services=tuple(
-            _service(service, overlay.services.get(service.name, ServiceOverlay()), network.client_port_base + index)
+            _service(service, overlay.services.get(service.name, ServiceOverlay()), base + index)
             for index, service in enumerate(definitions.services)
         ),
     )
@@ -103,7 +92,6 @@ def load_manifest(path: Path) -> Manifest:
         document = json.loads(path.read_text(encoding="utf-8"))
         return Manifest(
             system_definition_commit=document["system_definition_commit"],
-            network=NetworkSpec(**document["network"]),
             structs={name: tuple((field, type_) for field, type_ in fields) for name, fields in document["structs"].items()},
             services=tuple(_service_from_json(service) for service in document["services"]),
         )

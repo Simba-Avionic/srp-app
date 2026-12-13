@@ -29,3 +29,17 @@ filterwarnings = [
     "ignore::PendingDeprecationWarning:starlette.*",
     "ignore::PendingDeprecationWarning:fastapi.*",
 ]
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+ignore_missing_imports = true
+warn_redundant_casts = true
+warn_unused_ignores = true

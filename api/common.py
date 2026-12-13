@@ -1,52 +1,33 @@
-from fastapi.responses import JSONResponse
+from __future__ import annotations
+
+from typing import Any
+
 from fastapi import status
-from someipy import MessageType, ReturnCode
-from typing import Optional, Type
+from fastapi.responses import JSONResponse
 from loguru import logger
+from someipy import MessageType, MethodResult, ReturnCode
+
+from proxy.app.codec import Codec
 
 
-def process_method_result(method_result, deserialization_class: Optional[Type] = None):
-    try:
-        if method_result.message_type == MessageType.RESPONSE:
-            logger.debug("Received result for method: %s",
-                         ' '.join(f'0x{b:02x}' for b in method_result.payload))
-
-            if method_result.return_code == ReturnCode.E_OK:
-                result_value = method_result.payload  # Default value
-
-                if deserialization_class:
-                    deserialized_data = deserialization_class().deserialize(method_result.payload)
-                    result_value = getattr(deserialized_data.data, 'value', deserialized_data)
-                    logger.debug("Deserialization completed; result is back")
-
-                logger.info("Method result: %s", result_value)
-                return {
-                    "result": result_value
-                }
-
-            else:
-                logger.warning("Method call returned an error: %s", method_result.return_code)
-                return JSONResponse(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    content={
-                        "error": "Error in method call",
-                        "code": method_result.return_code.name
-                    }
-                )
-
-        elif method_result.message_type == MessageType.ERROR:
-            logger.error("Server returned an error.")
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"error": "Server error occurred"}
-            )
-
-    except Exception as e:
-        logger.exception("Error processing method result: %s", e)
+def method_result_response(method_result: MethodResult, codec: Codec, out_type: str) -> dict[str, Any] | JSONResponse:
+    if method_result.message_type != MessageType.RESPONSE:
+        logger.error("ECU returned message type {}", method_result.message_type)
+        return error_response(status.HTTP_500_INTERNAL_SERVER_ERROR, "Server error occurred")
+    if method_result.return_code != ReturnCode.E_OK:
+        logger.warning("Method call returned an error: {}", method_result.return_code)
         return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"error": str(e)}
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": "Error in method call", "code": method_result.return_code.name},
         )
+    result = codec.decode(out_type, method_result.payload)
+    logger.info("Method result: {}", result)
+    return {"result": result}
+
+
+def error_response(status_code: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content={"error": message})
+
 
 def ecu_offline_response(error: Exception) -> JSONResponse:
     logger.warning("{}", error)

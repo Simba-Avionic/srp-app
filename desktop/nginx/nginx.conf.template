@@ -36,6 +36,11 @@ server {
         proxy_read_timeout 86400;
     }
 
+    # Flutter routes by path; a reload on /admin must get the app, not the backend.
+    location = /admin {
+        try_files /index.html =404;
+    }
+
     # Static files of the web build win; every other path is an API route built from the system definition.
     location / {
         try_files $uri $uri/ @backend;

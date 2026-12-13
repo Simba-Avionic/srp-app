@@ -15,7 +15,7 @@ srp_app.json ──────────────────────�
 
 | Module | Owns |
 | --- | --- |
-| `codegen/definitions.py` | Reads `someip/**/*.json` into frozen dataclasses. Every rule below is enforced; errors name the file and the dotted path. |
+| `codegen/definitions.py` | Reads `someip/**/*.json` into frozen dataclasses. Every rule below is enforced; errors name the file and the dotted path (rules that span files name the dotted paths involved). |
 | `codegen/overlay.py` | Reads `srp_app.json`. Unknown keys are errors. |
 | `codegen/model.py` | Manifest dataclasses, `build_manifest`, `dump_manifest`, `load_manifest`, and `check_value(type, value, where)`, the one range check used by the generator and by the backend. |
 | `codegen/emit.py` | Renders the Dart model. |
@@ -47,7 +47,7 @@ Deleted: `api/<service>/`, `proxy/app/services/<service>.py` (keep `service_disc
 - Names match `[A-Za-z][A-Za-z0-9_]*`. The slug is the lowercase name.
 - Unique globally: service name, `service_id`, service slug. Unique within a service: method ids,
   event ids, and slugs across methods and events together.
-- Reserved service slugs (shadowed by the web build or the backend): `save`, `socket.io`,
+- Reserved service slugs (shadowed by the web build or the backend): `admin`, `save`, `socket.io`,
   `config.json`, `assets`, `icons`, `canvaskit`, `index.html`, `main.dart.js`, `flutter.js`,
   `flutter_bootstrap.js`, `flutter_service_worker.js`, `manifest.json`, `version.json`,
   `favicon.png`, `docs`, `openapi.json`, `redoc`.
@@ -61,7 +61,7 @@ Deleted: `api/<service>/`, `proxy/app/services/<service>.py` (keep `service_disc
 
 ```json
 {
-  "network": {"sd_multicast_ip": "224.224.224.245", "sd_port": 30490, "client_port_base": 10319},
+  "client_port_base": 10319,
   "known_definition_defects": ["someip.MainService.NewHBStatus"],
   "services": {
     "EngineService": {"methods": {"SetMode": {"control": "buttons", "options": [
@@ -74,7 +74,7 @@ Deleted: `api/<service>/`, `proxy/app/services/<service>.py` (keep `service_disc
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `network.*` | SOME/IP-SD group and port; client UDP ports are `client_port_base + index`, services ordered by id | values shown |
+| `client_port_base` | client UDP ports are `client_port_base + index`, services ordered by id | 10319 |
 | method `control` | `send` (void input only), `buttons` (one per option), `text` (input box) | `send` for void input, else `text` |
 | method `options` | `label`, `value` (must fit the input type), `confirm`; labels unique | required for `buttons`, forbidden otherwise |
 | method `confirm` | ask before sending; for `send` and `text` | false |
@@ -92,7 +92,6 @@ Services by id, methods and events by id.
 ```json
 {
   "system_definition_commit": "89bd9a3…",
-  "network": {"sd_multicast_ip": "224.224.224.245", "sd_port": 30490},
   "structs": {"BME280DataStructure": [["temperature", "float32"], ["humidity", "float32"], ["altitude", "float32"]]},
   "services": [{
     "name": "EngineService", "slug": "engineservice", "id": 518, "major_version": 1,
@@ -107,7 +106,9 @@ Services by id, methods and events by id.
 ```
 
 `system_definition_commit` is the submodule's HEAD, or `unversioned` for a plain copy. SOME/IP
-instance id is the runtime constant 1.
+instance id is the runtime constant 1. The SOME/IP-SD group, port and interface address are
+deployment settings in `proxy/app/settings.py` (environment overrides `config.json`), not part of
+the system.
 
 ## REST
 
@@ -171,7 +172,7 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
 ## nginx
 
 Static files of the web build are served first; every other path goes to the backend
-(`try_files $uri $uri/ @backend`). The reserved slugs above stop a service from being shadowed.
+(`try_files $uri $uri/ @backend`), except `/admin`, a Flutter route that gets `index.html`. The reserved slugs above stop a service from being shadowed.
 Nothing about nginx is generated.
 
 ## CI
@@ -197,4 +198,5 @@ Nothing about nginx is generated.
 | Invalid input is 422 `{"error"}` before the ECU lookup, not 500 with Python text or a coerced send | `1.9`, `true`, `"+3"` no longer open a valve |
 | Buttons-controlled methods reject values that are not an option | a valve cannot get `7` |
 | Client UDP ports are reassigned by service id (same range 10319–10335) | no hand-kept counter |
+| Event text includes the unit (`EnvApp newOxidizerPressEvent: 1.75 bar`); struct events read `field: value, …` | readable values |
 | The UI shows all 17 services and confirms ARM, LAUNCH, StartPrime, both parachute commands and MainService.setMode | definition-driven; safety |

@@ -1,23 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:desktop/data/system_model.dart';
 import 'package:desktop/services/method_service.dart';
 import 'package:desktop/utils/format_utils.dart';
 
 class MethodWidget extends StatefulWidget {
-  final String methodName;
-  final int methodId;
-  final String inType;
-  final String namespace;
-  final String? serviceName;
+  final String serviceName;
+  final String serviceSlug;
+  final MethodDef method;
   final http.Client? httpClient;
 
   const MethodWidget({
     super.key,
-    required this.methodName,
-    required this.methodId,
-    required this.inType,
-    required this.namespace,
-    this.serviceName,
+    required this.serviceName,
+    required this.serviceSlug,
+    required this.method,
     this.httpClient,
   });
 
@@ -30,26 +27,65 @@ class _MethodWidgetState extends State<MethodWidget> {
   int _requestSeq = 0;
   final TextEditingController _inputController = TextEditingController();
 
-  String get _serviceLabel => widget.serviceName ?? widget.namespace;
-
-  bool get _isValveMethod => widget.methodName.contains('Valve');
-
-  bool get _isSetModeMethod => widget.methodName == 'SetMode';
-
-  static const _modeOptions = [
-    ['DISARM', '1'],
-    ['ARM', '2'],
-    ['LAUNCH', '3'],
-    ['ABORT', '64'],
-  ];
-
   @override
   void dispose() {
     _inputController.dispose();
     super.dispose();
   }
 
-  Future<void> _sendRequest([String? input]) async {
+  /// Asks the operator before a command marked `confirm` in the system model.
+  /// [valueLabel] is null for a method without input.
+  Future<bool> _confirm(String? valueLabel) async {
+    final service = widget.serviceName;
+    final method = widget.method.name;
+    final message = valueLabel == null
+        ? 'Send $service $method?'
+        : 'Send $valueLabel to $service $method?';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: Key('confirm-$service-$method'),
+        title: const Text('Confirm command'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            key: Key('confirm-cancel-$service-$method'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('CANCEL'),
+          ),
+          TextButton(
+            key: Key('confirm-send-$service-$method'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('SEND'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  Future<void> _onSendPressed() async {
+    final method = widget.method;
+    final input =
+        method.control == MethodControl.text ? _inputController.text : null;
+    if (method.confirm && !await _confirm(input)) {
+      return;
+    }
+    await _sendRequest(input);
+  }
+
+  Future<void> _onOptionPressed(OptionDef option) async {
+    final value = option.value.toString();
+    if (option.confirm && !await _confirm('${option.label} ($value)')) {
+      return;
+    }
+    await _sendRequest(value);
+  }
+
+  Future<void> _sendRequest(String? input) async {
+    if (!mounted) {
+      return;
+    }
     final seq = ++_requestSeq;
     setState(() {
       _result = 'Sending...';
@@ -57,10 +93,10 @@ class _MethodWidgetState extends State<MethodWidget> {
 
     try {
       final data = await MethodService.sendRequest(
-        namespace: widget.namespace,
-        methodName: widget.methodName,
-        inType: widget.inType,
-        input: input ?? _inputController.text,
+        namespace: widget.serviceSlug,
+        methodName: widget.method.slug,
+        inType: widget.method.inType,
+        input: input,
         client: widget.httpClient,
       );
 
@@ -99,13 +135,13 @@ class _MethodWidgetState extends State<MethodWidget> {
     return 'Error';
   }
 
-  Widget _buildResultText(String serviceLabel, String methodName) {
+  Widget _buildResultText(String serviceName, String methodName) {
     return Semantics(
-      label: '$serviceLabel $methodName result: $_result',
+      label: '$serviceName $methodName result: $_result',
       excludeSemantics: true,
       child: Text(
         _result,
-        key: Key('result-$serviceLabel-$methodName'),
+        key: Key('result-$serviceName-$methodName'),
         style: const TextStyle(fontSize: 12, color: Colors.black54),
         overflow: TextOverflow.ellipsis,
       ),
@@ -131,13 +167,101 @@ class _MethodWidgetState extends State<MethodWidget> {
     );
   }
 
+  List<Widget> _buildButtonsControl(
+    BuildContext context,
+    String serviceName,
+    String methodName,
+  ) {
+    return [
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final option in widget.method.options)
+            _buildSemanticActionButton(
+              context: context,
+              buttonKey:
+                  Key('btn-$serviceName-$methodName-${option.keySuffix}'),
+              semanticLabel: '$serviceName $methodName ${option.label}',
+              visibleLabel: '${option.label} (${option.value})',
+              onPressed: () => _onOptionPressed(option),
+            ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      _buildResultText(serviceName, methodName),
+    ];
+  }
+
+  Widget _buildInput(String serviceName, String methodName) {
+    return SizedBox(
+      height: 34,
+      child: Semantics(
+        label: '$serviceName $methodName input',
+        child: TextField(
+          key: Key('input-$serviceName-$methodName'),
+          controller: _inputController,
+          style: const TextStyle(color: Colors.black, fontSize: 13),
+          decoration: InputDecoration(
+            hint: ExcludeSemantics(
+              child: Text(
+                widget.method.inType,
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+            ),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12.0,
+              vertical: 8.0,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(20.0),
+              borderSide: const BorderSide(color: Colors.black26),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(20.0),
+              borderSide: const BorderSide(color: Colors.black26),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildSendControl(
+    BuildContext context,
+    String serviceName,
+    String methodName,
+  ) {
+    return [
+      if (widget.method.control == MethodControl.text)
+        _buildInput(serviceName, methodName),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          _buildSemanticActionButton(
+            context: context,
+            buttonKey: Key('btn-$serviceName-$methodName-send'),
+            semanticLabel: '$serviceName $methodName SEND',
+            visibleLabel: 'SEND',
+            onPressed: _onSendPressed,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _buildResultText(serviceName, methodName),
+          ),
+        ],
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final serviceLabel = _serviceLabel;
-    final methodName = widget.methodName;
+    final serviceName = widget.serviceName;
+    final methodName = widget.method.name;
 
     return Container(
-      key: Key('method-$serviceLabel-$methodName'),
+      key: Key('method-$serviceName-$methodName'),
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -163,100 +287,13 @@ class _MethodWidgetState extends State<MethodWidget> {
             ),
           ),
           const SizedBox(height: 8),
-          if (_isValveMethod && widget.inType != "void") ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _buildSemanticActionButton(
-                  context: context,
-                  buttonKey: Key('btn-$serviceLabel-$methodName-open'),
-                  semanticLabel: '$serviceLabel $methodName OPEN',
-                  visibleLabel: 'OPEN (1)',
-                  onPressed: () => _sendRequest('1'),
-                ),
-                _buildSemanticActionButton(
-                  context: context,
-                  buttonKey: Key('btn-$serviceLabel-$methodName-close'),
-                  semanticLabel: '$serviceLabel $methodName CLOSE',
-                  visibleLabel: 'CLOSE (0)',
-                  onPressed: () => _sendRequest('0'),
-                ),
-                _buildResultText(serviceLabel, methodName),
-              ],
-            ),
-          ] else if (_isSetModeMethod && widget.inType != "void") ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final mode in _modeOptions)
-                  _buildSemanticActionButton(
-                    context: context,
-                    buttonKey: Key(
-                      'btn-$serviceLabel-$methodName-${mode[0].toLowerCase()}',
-                    ),
-                    semanticLabel: '$serviceLabel $methodName ${mode[0]}',
-                    visibleLabel: '${mode[0]} (${mode[1]})',
-                    onPressed: () => _sendRequest(mode[1]),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            _buildResultText(serviceLabel, methodName),
-          ] else ...[
-            if (widget.inType != "void")
-              SizedBox(
-                height: 34,
-                child: Semantics(
-                  label: '$serviceLabel $methodName input',
-                  child: TextField(
-                    key: Key('input-$serviceLabel-$methodName'),
-                    controller: _inputController,
-                    style: const TextStyle(color: Colors.black, fontSize: 13),
-                    decoration: InputDecoration(
-                      hint: ExcludeSemantics(
-                        child: Text(
-                          widget.inType,
-                          style:
-                              const TextStyle(color: Colors.grey, fontSize: 12),
-                        ),
-                      ),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12.0,
-                        vertical: 8.0,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20.0),
-                        borderSide: const BorderSide(color: Colors.black26),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20.0),
-                        borderSide: const BorderSide(color: Colors.black26),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                _buildSemanticActionButton(
-                  context: context,
-                  buttonKey: Key('btn-$serviceLabel-$methodName-send'),
-                  semanticLabel: '$serviceLabel $methodName SEND',
-                  visibleLabel: 'SEND',
-                  onPressed: () => _sendRequest(),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildResultText(serviceLabel, methodName),
-                ),
-              ],
-            ),
-          ],
+          ...switch (widget.method.control) {
+            MethodControl.buttons =>
+              _buildButtonsControl(context, serviceName, methodName),
+            MethodControl.send ||
+            MethodControl.text =>
+              _buildSendControl(context, serviceName, methodName),
+          },
         ],
       ),
     );

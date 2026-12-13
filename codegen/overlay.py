@@ -6,13 +6,12 @@ from pathlib import Path
 from typing import Any
 
 CONTROLS = frozenset({"send", "buttons", "text"})
-NETWORK_KEYS = frozenset({"sd_multicast_ip", "sd_port", "client_port_base"})
-TOP_KEYS = frozenset({"network", "known_definition_defects", "services"})
+TOP_KEYS = frozenset({"client_port_base", "known_definition_defects", "services"})
 SERVICE_KEYS = frozenset({"methods", "events"})
 METHOD_KEYS = frozenset({"control", "options", "confirm"})
 OPTION_KEYS = frozenset({"label", "value", "confirm"})
 EVENT_KEYS = frozenset({"divisor", "unit", "smoothing"})
-DEFAULT_NETWORK = {"sd_multicast_ip": "224.224.224.245", "sd_port": 30490, "client_port_base": 10319}
+DEFAULT_CLIENT_PORT_BASE = 10319
 MAX_PORT = 65535
 MAX_SMOOTHING = 10_000
 
@@ -49,15 +48,8 @@ class ServiceOverlay:
 
 
 @dataclass(frozen=True)
-class Network:
-    sd_multicast_ip: str
-    sd_port: int
-    client_port_base: int
-
-
-@dataclass(frozen=True)
 class Overlay:
-    network: Network
+    client_port_base: int
     known_definition_defects: tuple[str, ...]
     services: dict[str, ServiceOverlay]
 
@@ -75,17 +67,12 @@ def load_overlay(path: Path) -> Overlay:
 
 def _overlay(document: Any) -> Overlay:
     _keys(document, TOP_KEYS, "")
-    network = DEFAULT_NETWORK | _keys(document.get("network", {}), NETWORK_KEYS, "network")
     defects = document.get("known_definition_defects", [])
     if not isinstance(defects, list) or not all(isinstance(item, str) and item for item in defects):
         raise OverlayError("known_definition_defects must be a list of dotted paths")
     services = _keys(document.get("services", {}), None, "services")
     return Overlay(
-        network=Network(
-            sd_multicast_ip=_text(network["sd_multicast_ip"], "network.sd_multicast_ip"),
-            sd_port=_integer(network["sd_port"], "network.sd_port", 1, MAX_PORT),
-            client_port_base=_integer(network["client_port_base"], "network.client_port_base", 1, MAX_PORT),
-        ),
+        client_port_base=_integer(document.get("client_port_base", DEFAULT_CLIENT_PORT_BASE), "client_port_base", 1, MAX_PORT),
         known_definition_defects=tuple(defects),
         services={name: _service(body, f"services.{name}") for name, body in services.items()},
     )

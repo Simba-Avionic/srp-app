@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
-import 'package:desktop/data/services_config.dart';
+import 'package:desktop/generated/system.g.dart';
 import '../widgets/service_widget.dart';
 
 class Home extends StatelessWidget {
@@ -27,15 +27,9 @@ class Home extends StatelessWidget {
         itemBuilder: (context, index) {
           final service = serviceDefinitions[index];
           return ServiceWidget(
-            serviceName: service['serviceName'],
-            serviceId: service['serviceId'],
+            key: ValueKey(service.slug),
+            service: service,
             readOnly: readOnly,
-            events: service['events'] != null
-                ? List<Map<String, dynamic>>.from(service['events'])
-                : null,
-            methods: service['methods'] != null
-                ? List<Map<String, dynamic>>.from(service['methods'])
-                : null,
           );
         },
       ),

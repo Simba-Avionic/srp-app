@@ -1,97 +1,52 @@
-import csv
 import asyncio
+import csv
 import os
-from typing import Callable
-from loguru import logger
+from collections.abc import Callable
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from datetime import datetime
-
-from proxy.app.services.engineservice import EngineServiceManager
-from proxy.app.services.envapp import EnvAppManager
-from proxy.app.services.secenvapp import SecEnvAppManager
-from proxy.app.services.servoservice import ServoServiceManager
-from proxy.app.services.secservoservice import SecServoServiceManager
-from proxy.app.services.sysstatservice import SysStatServiceManager
-from proxy.app.services.envappfc import EnvAppFcManager
-from proxy.app.services.recoveryservice import RecoveryServiceManager
-from proxy.app.services.gpsservice import GPSServiceManager
-from proxy.app.services.primerservice import PrimerServiceManager
-from proxy.app.services.fcsysstatservice import FcSysStatServiceManager
-from proxy.app.services.mainservice import MainServiceManager
-from proxy.app.services.fcfileloggerapp import FcFileLoggerAppManager
+from loguru import logger
 
 current_file_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(os.path.dirname(current_file_dir))
-csv_dir = os.environ.get('SRP_CSV_DATA_DIR') or os.path.join(project_root, 'desktop', 'data', 'csv')
-csv_filename = os.path.join(csv_dir, 'data.csv')
+csv_dir = os.environ.get("SRP_CSV_DATA_DIR") or os.path.join(project_root, "desktop", "data", "csv")
+csv_filename = os.path.join(csv_dir, "data.csv")
 
 os.makedirs(csv_dir, exist_ok=True)
 
-logger.info(f"CSV file will be saved to: {csv_filename}")
-
 csv_lock = asyncio.Lock()
-
-managers = [
-    FcFileLoggerAppManager(),
-    EngineServiceManager(),
-    EnvAppManager(),
-    SecEnvAppManager(),
-    ServoServiceManager(),
-    SecServoServiceManager(),
-    SysStatServiceManager(),
-    EnvAppFcManager(),
-    RecoveryServiceManager(),
-    GPSServiceManager(),
-    PrimerServiceManager(),
-    FcSysStatServiceManager(),
-    MainServiceManager(),
-]
 
 save_task = None
 collect_data_flag = False
 first_write = True
 
-# (column_name, getter) — unikalne nazwy kolumn, ta sama kolejność przy zapisie
 _data_columns: list[tuple[str, Callable[[], object]]] = []
+header = ["timestamp"]
 
 
-def _build_data_columns() -> list[tuple[str, Callable[[], object]]]:
-    columns: list[tuple[str, Callable[[], object]]] = []
-    for manager in managers:
-        manager_name = type(manager).__name__.replace("Manager", "").lower()
-        for method_name in sorted(dir(manager)):
-            if not method_name.startswith("get"):
-                continue
-            method = getattr(manager, method_name, None)
-            if not callable(method):
-                continue
-            event_name = method_name[4:].lower()
-            column_name = f"{manager_name}_{event_name}"
-            columns.append((column_name, method))
-    return columns
-
-
-_data_columns = _build_data_columns()
-header = ['timestamp'] + [name for name, _ in _data_columns]
+def set_columns(columns: list[tuple[str, Callable[[], object]]]) -> None:
+    global _data_columns, header
+    _data_columns = columns
+    header = ["timestamp"] + [name for name, _ in columns]
+    logger.info(f"CSV file will be saved to: {csv_filename} with {len(header)} columns")
 
 
 def _format_value(value) -> str:
     if value is None:
-        return ''
+        return ""
     return str(value)
 
 
 def _collect_row() -> list[str]:
-    timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
     row = [timestamp]
     for _, getter in _data_columns:
         try:
             row.append(_format_value(getter()))
         except Exception as e:
             logger.exception("Error reading value from {}: {}", getter, e)
-            row.append('')
+            row.append("")
     return row
 
 
@@ -99,7 +54,7 @@ async def write_row_to_csv(row, is_header=False):
     global first_write
     try:
         async with csv_lock:
-            with open(csv_filename, mode='a', newline='', encoding='utf-8') as file:
+            with open(csv_filename, mode="a", newline="", encoding="utf-8") as file:
                 writer = csv.writer(file)
                 if is_header and first_write:
                     writer.writerow(header)
@@ -130,7 +85,7 @@ async def save_to_csv(data_generator):
             await write_row_to_csv(row)
             row_count += 1
             if row_count % 100 == 0:
-                non_empty = sum(1 for cell in row[1:] if cell != '')
+                non_empty = sum(1 for cell in row[1:] if cell != "")
                 logger.info(f"Saved {row_count} rows (last row non-empty fields: {non_empty})")
 
         logger.info(f"Finished saving. Total rows saved: {row_count}")
@@ -148,7 +103,7 @@ async def collect_manager_data():
         row = _collect_row()
         row_count += 1
         if row_count % 100 == 0:
-            non_empty = sum(1 for cell in row[1:] if cell != '')
+            non_empty = sum(1 for cell in row[1:] if cell != "")
             logger.debug(f"Collected {row_count} rows (non-empty fields: {non_empty})")
         yield row
         await asyncio.sleep(0.1)
@@ -185,7 +140,7 @@ async def stop_collecting():
     if save_task and not save_task.done():
         try:
             await asyncio.wait_for(save_task, timeout=5.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning("Timeout waiting for save task to finish")
             save_task.cancel()
         except Exception as e:
@@ -216,7 +171,7 @@ async def get_csv_data():
     if not os.path.exists(csv_filename):
         return {"rows": []}
 
-    with open(csv_filename, mode='r', encoding='utf-8') as file:
+    with open(csv_filename, encoding="utf-8") as file:
         reader = csv.reader(file)
         return {"rows": list(reader)}
 
@@ -237,7 +192,7 @@ async def download_csv():
 async def get_save_status():
     row_count = 0
     if os.path.exists(csv_filename):
-        with open(csv_filename, mode='r', encoding='utf-8') as file:
+        with open(csv_filename, encoding="utf-8") as file:
             row_count = max(0, sum(1 for _ in file) - 1)
 
     return {

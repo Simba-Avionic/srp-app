@@ -7,9 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-PRIMITIVES = frozenset(
-    {"bool", "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "float32", "float64"}
-)
+PRIMITIVES = frozenset({"bool", "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "float32", "float64"})
 VOID = "void"
 FILE_KEYS = frozenset({"include", "package", "someip", "data_structure", "endian"})
 SERVICE_KEYS = frozenset({"service_id", "major_version", "minor_version", "methods", "events"})
@@ -22,8 +20,26 @@ LITTLE_ENDIAN = "little"
 NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 # Paths the web build serves or the backend owns; a service slug equal to one would be shadowed.
 RESERVED_SERVICE_SLUGS = frozenset(
-    {"save", "socket.io", "config.json", "assets", "icons", "canvaskit", "index.html", "main.dart.js", "flutter.js",
-     "flutter_bootstrap.js", "flutter_service_worker.js", "manifest.json", "version.json", "favicon.png", "docs", "openapi.json", "redoc"}
+    {
+        "admin",
+        "save",
+        "socket.io",
+        "config.json",
+        "assets",
+        "icons",
+        "canvaskit",
+        "index.html",
+        "main.dart.js",
+        "flutter.js",
+        "flutter_bootstrap.js",
+        "flutter_service_worker.js",
+        "manifest.json",
+        "version.json",
+        "favicon.png",
+        "docs",
+        "openapi.json",
+        "redoc",
+    }
 )
 METHOD_ID_RANGE = (0x0000, 0x7FFF)
 EVENT_ID_RANGE = (0x8000, 0xFFFE)
@@ -95,7 +111,7 @@ class _Reader:
         self._known = known_defects
         self._services: dict[str, tuple[Path, Service]] = {}
         self.structs: dict[str, tuple[tuple[str, str], ...]] = {}
-        self._struct_files: dict[str, Path] = {}
+        self._struct_files: dict[str, str] = {}
         self.defects: set[str] = set()
 
     def read(self, path: Path, root: Path) -> None:
@@ -129,7 +145,7 @@ class _Reader:
         known = self.structs.setdefault(name, layout)
         if known != layout:
             raise DefinitionError(f"{where}: {dotted} differs from the definition in {self._struct_files[name]}")
-        self._struct_files.setdefault(name, path)
+        self._struct_files.setdefault(name, where)
 
     def _service(self, name: str, body: Any, where: str) -> Service:
         dotted = f"someip.{name}"

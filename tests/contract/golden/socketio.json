@@ -307,12 +307,7 @@
       }
     ]
   },
-  "handlers_without_sd_event": {
-    "/servoservice": [
-      "newpressurefeedmainevent",
-      "newpressurefeedventevent"
-    ]
-  },
+  "handlers_without_sd_event": {},
   "namespaces": {
     "/apogeedetectservice": {
       "connect": {
@@ -455,21 +450,21 @@
           "populated": true,
           "reply": {
             "event_name": "newboardtempevent_1",
-            "response": -122
+            "response": -12.2
           }
         },
         "newboardtempevent_2": {
           "populated": true,
           "reply": {
             "event_name": "newboardtempevent_2",
-            "response": -121
+            "response": -12.1
           }
         },
         "newboardtempevent_3": {
           "populated": true,
           "reply": {
             "event_name": "newboardtempevent_3",
-            "response": -120
+            "response": -12.0
           }
         },
         "newimuevent": {
@@ -517,6 +512,27 @@
       },
       "event_errors": [],
       "events": {
+        "gseoxidizertankpressevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "gseoxidizertankpressevent",
+            "response": 300
+          }
+        },
+        "gsepressurefeedsystemtankpressevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "gsepressurefeedsystemtankpressevent",
+            "response": 301
+          }
+        },
+        "gserocketmassevent": {
+          "populated": true,
+          "reply": {
+            "event_name": "gserocketmassevent",
+            "response": -121
+          }
+        },
         "radiostatusevent": {
           "populated": true,
           "reply": {
@@ -816,17 +832,17 @@
             "response": 5
           }
         },
-        "newpressurefeedmainevent": {
+        "newpressurefeedmainvalveevent": {
           "populated": true,
           "reply": {
-            "event_name": "newpressurefeedmainevent",
+            "event_name": "newpressurefeedmainvalveevent",
             "response": 6
           }
         },
-        "newpressurefeedventevent": {
+        "newpressurefeedventvalveevent": {
           "populated": true,
           "reply": {
-            "event_name": "newpressurefeedventevent",
+            "event_name": "newpressurefeedventvalveevent",
             "response": 7
           }
         }
@@ -847,9 +863,9 @@
           "reply": {
             "event_name": "newsystemusage",
             "response": [
-              0,
-              0,
-              192
+              1.5,
+              2.75,
+              4.0
             ]
           }
         }
@@ -860,15 +876,5 @@
       }
     }
   },
-  "sd_events_without_handler": {
-    "/fcradioservice": [
-      "gseoxidizertankpressevent",
-      "gsepressurefeedsystemtankpressevent",
-      "gserocketmassevent"
-    ],
-    "/servoservice": [
-      "newpressurefeedmainvalveevent",
-      "newpressurefeedventvalveevent"
-    ]
-  }
+  "sd_events_without_handler": {}
 }
