@@ -91,7 +91,6 @@
         }
       ],
       "id": 514,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [],
       "name": "EnvApp",
@@ -148,7 +147,6 @@
         }
       ],
       "id": 515,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
@@ -275,7 +273,6 @@
         }
       ],
       "id": 516,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
@@ -307,7 +304,6 @@
         }
       ],
       "id": 517,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
@@ -349,7 +345,6 @@
         }
       ],
       "id": 518,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
@@ -420,7 +415,6 @@
         }
       ],
       "id": 519,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [],
       "name": "GPSService",
@@ -441,7 +435,6 @@
         }
       ],
       "id": 520,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
@@ -483,11 +476,10 @@
         }
       ],
       "id": 521,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
-          "confirm": false,
+          "confirm": true,
           "control": "text",
           "id": 1,
           "in_type": "uint8",
@@ -515,7 +507,6 @@
         }
       ],
       "id": 522,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [],
       "name": "SysStatService",
@@ -536,7 +527,6 @@
         }
       ],
       "id": 523,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [],
       "name": "FcSysStatService",
@@ -566,7 +556,6 @@
         }
       ],
       "id": 525,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
@@ -675,7 +664,6 @@
         }
       ],
       "id": 526,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [],
       "name": "SecEnvApp",
@@ -732,7 +720,6 @@
         }
       ],
       "id": 529,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [],
       "name": "EnvAppFc",
@@ -753,7 +740,6 @@
         }
       ],
       "id": 530,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [],
       "name": "RadioService",
@@ -774,7 +760,6 @@
         }
       ],
       "id": 531,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
@@ -843,7 +828,6 @@
         }
       ],
       "id": 545,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [
         {
@@ -926,7 +910,6 @@
         }
       ],
       "id": 555,
-      "instance_id": 1,
       "major_version": 1,
       "methods": [],
       "name": "ApogeeDetectService",

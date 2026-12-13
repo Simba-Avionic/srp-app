@@ -24,20 +24,6 @@ server {
         try_files $uri =404;
     }
 
-    # generated: service routes
-
-    location ~ ^/(envapp|servoservice|primerservice|fileloggerapp|engineservice|gpsservice|recoveryservice|mainservice|sysstatservice|fcsysstatservice|secservoservice|secenvapp|envappfc|radioservice|fcfileloggerapp|fcradioservice|apogeedetectservice|save)(/.*)?$ {
-        proxy_pass http://proxy_backend;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 60s;
-    }
-
     location /socket.io/ {
         proxy_pass http://proxy_backend;
         proxy_http_version 1.1;
@@ -50,7 +36,18 @@ server {
         proxy_read_timeout 86400;
     }
 
+    # Static files of the web build win; every other path is an API route built from the system definition.
     location / {
-        try_files $uri $uri/ /index.html;
+        try_files $uri $uri/ @backend;
+    }
+
+    location @backend {
+        proxy_pass http://proxy_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
     }
 }

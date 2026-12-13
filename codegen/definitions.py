@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,12 @@ METHOD_DIRECTIONS = frozenset({"in", "out"})
 EVENT_DIRECTIONS = frozenset({"out"})
 PAYLOAD_KEYS = frozenset({"type"})
 LITTLE_ENDIAN = "little"
+NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+# Paths the web build serves or the backend owns; a service slug equal to one would be shadowed.
+RESERVED_SERVICE_SLUGS = frozenset(
+    {"save", "socket.io", "config.json", "assets", "icons", "canvaskit", "index.html", "main.dart.js", "flutter.js",
+     "flutter_bootstrap.js", "flutter_service_worker.js", "manifest.json", "version.json", "favicon.png", "docs", "openapi.json", "redoc"}
+)
 METHOD_ID_RANGE = (0x0000, 0x7FFF)
 EVENT_ID_RANGE = (0x8000, 0xFFFE)
 
@@ -74,6 +81,7 @@ def load_definitions(root: Path, known_defects: Iterable[str] = ()) -> Definitio
     for path in files:
         reader.read(path, root)
     definitions = Definitions(services=reader.services(), structs=reader.structs, defects=frozenset(reader.defects))
+    _check_names(definitions)
     _check_types(definitions)
     _check_unique(definitions)
     stale = sorted(set(known_defects) - reader.defects)
@@ -191,6 +199,18 @@ def _check_types(definitions: Definitions) -> None:
         for event in service.events:
             if event.type not in known or event.type == VOID:
                 raise DefinitionError(f"someip.{service.name}.events.{event.name}.data_structure.out: unknown or void type {event.type!r}")
+
+
+def _check_names(definitions: Definitions) -> None:
+    for service in definitions.services:
+        dotted = f"someip.{service.name}"
+        names = [(service.name, dotted)] + [(method.name, f"{dotted}.methods.{method.name}") for method in service.methods]
+        names += [(event.name, f"{dotted}.events.{event.name}") for event in service.events]
+        for name, path in names:
+            if not NAME_PATTERN.fullmatch(name):
+                raise DefinitionError(f"{path}: name must match {NAME_PATTERN.pattern}")
+        if slug(service.name) in RESERVED_SERVICE_SLUGS:
+            raise DefinitionError(f"{dotted}: the path /{slug(service.name)} is reserved by srp-app")
 
 
 def _check_unique(definitions: Definitions) -> None:

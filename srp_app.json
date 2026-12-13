@@ -78,6 +78,92 @@
         }
       }
     },
+    "EnvAppFc": {
+      "events": {
+        "newBoardTempEvent_1": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent_2": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent_3": {
+          "divisor": 10,
+          "unit": "°C"
+        }
+      }
+    },
+    "FcRadioService": {
+      "methods": {
+        "SetGSEOxidizerFillValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            },
+            {
+              "label": "HALF OPEN",
+              "value": 2
+            }
+          ]
+        },
+        "SetGSEPFSFillValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            },
+            {
+              "label": "HALF OPEN",
+              "value": 2
+            }
+          ]
+        }
+      },
+      "events": {
+        "GSEOxidizerTankPressEvent": {
+          "smoothing": 40
+        },
+        "GSEPressureFeedSystemTankPressEvent": {
+          "smoothing": 40
+        }
+      }
+    },
+    "MainService": {
+      "methods": {
+        "setMode": {
+          "confirm": true
+        }
+      }
+    },
+    "PrimerService": {
+      "methods": {
+        "StartPrime": {
+          "confirm": true
+        }
+      }
+    },
+    "RecoveryService": {
+      "methods": {
+        "OpenReefedParachute": {
+          "confirm": true
+        },
+        "UnreefeParachute": {
+          "confirm": true
+        }
+      }
+    },
     "SecEnvApp": {
       "events": {
         "newBoardTempEvent1": {
@@ -109,19 +195,33 @@
         }
       }
     },
-    "EnvAppFc": {
-      "events": {
-        "newBoardTempEvent_1": {
-          "divisor": 10,
-          "unit": "°C"
+    "SecServoService": {
+      "methods": {
+        "SetEtanolMainValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
         },
-        "newBoardTempEvent_2": {
-          "divisor": 10,
-          "unit": "°C"
-        },
-        "newBoardTempEvent_3": {
-          "divisor": 10,
-          "unit": "°C"
+        "SetEthanolVentValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
         }
       }
     },
@@ -191,99 +291,6 @@
               "value": 0
             }
           ]
-        }
-      }
-    },
-    "SecServoService": {
-      "methods": {
-        "SetEtanolMainValve": {
-          "control": "buttons",
-          "options": [
-            {
-              "label": "OPEN",
-              "value": 1
-            },
-            {
-              "label": "CLOSE",
-              "value": 0
-            }
-          ]
-        },
-        "SetEthanolVentValve": {
-          "control": "buttons",
-          "options": [
-            {
-              "label": "OPEN",
-              "value": 1
-            },
-            {
-              "label": "CLOSE",
-              "value": 0
-            }
-          ]
-        }
-      }
-    },
-    "FcRadioService": {
-      "methods": {
-        "SetGSEOxidizerFillValve": {
-          "control": "buttons",
-          "options": [
-            {
-              "label": "OPEN",
-              "value": 1
-            },
-            {
-              "label": "CLOSE",
-              "value": 0
-            },
-            {
-              "label": "HALF OPEN",
-              "value": 2
-            }
-          ]
-        },
-        "SetGSEPFSFillValve": {
-          "control": "buttons",
-          "options": [
-            {
-              "label": "OPEN",
-              "value": 1
-            },
-            {
-              "label": "CLOSE",
-              "value": 0
-            },
-            {
-              "label": "HALF OPEN",
-              "value": 2
-            }
-          ]
-        }
-      },
-      "events": {
-        "GSEOxidizerTankPressEvent": {
-          "smoothing": 40
-        },
-        "GSEPressureFeedSystemTankPressEvent": {
-          "smoothing": 40
-        }
-      }
-    },
-    "PrimerService": {
-      "methods": {
-        "StartPrime": {
-          "confirm": true
-        }
-      }
-    },
-    "RecoveryService": {
-      "methods": {
-        "OpenReefedParachute": {
-          "confirm": true
-        },
-        "UnreefeParachute": {
-          "confirm": true
         }
       }
     }

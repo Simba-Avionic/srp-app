@@ -8,7 +8,6 @@ from typing import Any
 from codegen.definitions import PRIMITIVES, VOID, Definitions, Event, Method, Service, slug
 from codegen.overlay import MAX_PORT, EventOverlay, MethodOverlay, Option, Overlay, ServiceOverlay
 
-INSTANCE_ID = 1
 INTEGER_RANGES = {
     "uint8": (0, 2**8 - 1),
     "uint16": (0, 2**16 - 1),
@@ -62,7 +61,6 @@ class ServiceSpec:
     slug: str
     id: int
     major_version: int
-    instance_id: int
     client_port: int
     eventgroup_id: int | None
     methods: tuple[MethodSpec, ...]
@@ -136,7 +134,6 @@ def _service(service: Service, overlay: ServiceOverlay, client_port: int) -> Ser
         slug=slug(service.name),
         id=service.id,
         major_version=service.major_version,
-        instance_id=INSTANCE_ID,
         client_port=client_port,
         eventgroup_id=min((event.id for event in service.events), default=None),
         methods=tuple(
