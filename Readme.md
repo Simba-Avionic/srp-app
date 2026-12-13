@@ -69,7 +69,7 @@ To add or change a service, method or event:
 2. Run `make generate`. It rewrites `generated/system.json` and `desktop/lib/generated/system.g.dart`.
 3. Run `make check` (generated files, lint, types, unit tests), then commit the submodule bump, `srp_app.json` and the generated files together.
 
-CI runs `make generate-check` and fails if the committed output does not match the inputs. When `system_definition` changes upstream, the regenerate workflow (`.github/workflows/regenerate.yml`, daily or on demand) bumps the submodule, regenerates and opens or updates one PR from `bot/regenerate`; review the diff of `generated/system.json`, which is the contract change.
+CI runs `make generate-check` and fails if the committed output does not match the inputs. When `system_definition` changes upstream, the regenerate workflow (`.github/workflows/regenerate.yml`, daily or on demand) bumps the submodule, regenerates and opens or updates one PR from `bot/regenerate`; review the diff of `generated/system.json`, which is the contract change. The PR is always a draft: re-record the contract goldens and add e2e telemetry expectations for new events before marking it ready. If generation or the unit tests fail, the PR shows the error. The workflow pushes `bot/regenerate` only when its content changes, and never over a commit it did not make.
 
 ---
 
@@ -88,8 +88,7 @@ Edytuj `proxy/app/config.json`:
 | Parametr | Przykład | Co robi | Dlaczego to ustawić |
 |----------|----------|---------|---------------------|
 | `MULTICAST_GROUP` | `224.224.224.245` | Adres multicast SOME/IP SD | Musi być zgodny z siecią ECU i biblioteką someipy |
-| `INTERFACE_IP` | `192.168.10.49` | IP interfejsu, na którym proxy binduje porty UDP (10319–10335) | **Najważniejszy parametr** — ustaw IP maszyny (np. RPi) w sieci, w której siedzą ECU |
-| `INTERFACE_IP_FINAL` | `10.101.0.1` | Zarezerwowane na przyszłość | Obecnie nieużywane w kodzie, można zostawić domyślne |
+| `INTERFACE_IP` | `192.168.10.49` | IP interfejsu, na którym proxy binduje porty UDP klientów (`client_port_base` z `srp_app.json` plus indeks usługi; dziś 10319–10335 dla 17 usług) | **Najważniejszy parametr** — ustaw IP maszyny (np. RPi) w sieci, w której siedzą ECU |
 | `SD_PORT` | `30490` | Port Service Discovery | Standardowy port SOME/IP SD |
 
 **Przed startem** na hoście (wymagane przez someipy):
@@ -161,9 +160,7 @@ Aplikacja web w kontenerze łączy się z API przez nginx (ten sam origin). Przy
 
 
 **Additional informations:**  
-Saved data is in desktop/data/csv/data.csv . Verify it is saving correctly, as saving is done as a background task with yield so data shall appear already while saving.
+Saved data is in `desktop/data/csv/data.csv` (or `$SRP_CSV_DATA_DIR/data.csv`). Rows are written while recording, so data appears in the file during a session. If the existing file has a different header (the system changed), it is rotated to a new file instead of being appended to.
 
 How to run the test suites is in [docs/TESTING.md](docs/TESTING.md).
-
-Remember there is no type checking for method’s input so pay attention.
 

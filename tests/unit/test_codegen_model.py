@@ -9,13 +9,13 @@ import pytest
 from codegen.definitions import load_definitions
 from codegen.model import Manifest, ManifestError, build_manifest, dump_manifest, load_manifest
 from codegen.overlay import load_overlay
+from tests.manifest_helpers import REPO_OVERLAY, SUBMODULE_SOMEIP
 
 pytestmark = pytest.mark.unit
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SUBMODULE_SOMEIP = REPO_ROOT / "system_definition" / "someip"
-REPO_OVERLAY = REPO_ROOT / "srp_app.json"
 COMMIT = "test-commit"
+# Not srp_app.json, so errors are seen to name the file actually given.
+OVERLAY_NAME = "other_overlay.json"
 
 
 def make_service(service_id: int, methods: dict[str, Any] | None = None, events: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -35,7 +35,7 @@ def make_manifest(tmp_path: Path, files: dict[str, dict[str, Any]], overlay: dic
     root.mkdir()
     for name, document in files.items():
         (root / name).write_text(json.dumps(document), encoding="utf-8")
-    overlay_path = tmp_path / "srp_app.json"
+    overlay_path = tmp_path / OVERLAY_NAME
     overlay_path.write_text(json.dumps(overlay or {}), encoding="utf-8")
     return build_manifest(load_definitions(root), load_overlay(overlay_path), COMMIT)
 
@@ -97,7 +97,7 @@ def test_should_refuse_a_method_when_its_input_is_a_struct(tmp_path: Path):
             "someip": {"S": make_service(600, methods={"Move": make_method(1, "Point")})},
         }
     }
-    expected = "srp_app.json services.S.methods.Move.control: text needs a primitive input, got Point"
+    expected = f"{tmp_path / OVERLAY_NAME}: services.S.methods.Move.control: text needs a primitive input, got Point"
 
     # when
     with pytest.raises(ManifestError) as error:
@@ -107,17 +107,57 @@ def test_should_refuse_a_method_when_its_input_is_a_struct(tmp_path: Path):
     assert str(error.value) == expected
 
 
-def test_should_write_sorted_keys_two_space_indent_and_a_trailing_newline_when_dumping():
+def test_should_write_sorted_keys_two_space_indent_and_a_trailing_newline_when_dumping(tmp_path: Path):
     # given
-    manifest = make_repo_manifest()
-    text = dump_manifest(manifest)
-    expected = json.dumps(json.loads(text), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    files = {"a.json": {"someip": {"S": make_service(600, events={"newTemp": make_event(0x8001)})}}}
+    manifest = make_manifest(tmp_path, files, {"services": {"S": {"events": {"newTemp": {"unit": "°C"}}}}})
+    expected = """{
+  "services": [
+    {
+      "client_port": 10319,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "name": "newTemp",
+          "slug": "newtemp",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": "°C"
+        }
+      ],
+      "id": 600,
+      "major_version": 1,
+      "methods": [],
+      "name": "S",
+      "slug": "s"
+    }
+  ],
+  "structs": {},
+  "system_definition_commit": "test-commit"
+}
+"""
 
     # when
-    dumped_again = dump_manifest(make_repo_manifest())
+    dumped = dump_manifest(manifest)
 
     # then
-    assert dumped_again == expected
+    assert dumped == expected
+
+
+def test_should_refuse_the_port_base_when_the_last_service_would_pass_the_highest_port(tmp_path: Path):
+    # given
+    files = {"a.json": {"someip": {"A": make_service(600), "B": make_service(601)}}}
+    overlay = {"client_port_base": 65535}
+    expected = f"{tmp_path / OVERLAY_NAME}: client_port_base 65535 leaves no room for 2 services"
+
+    # when
+    with pytest.raises(ManifestError) as error:
+        make_manifest(tmp_path, files, overlay)
+
+    # then
+    assert str(error.value) == expected
 
 
 def test_should_read_back_an_equal_manifest_when_loading_a_dump(tmp_path: Path):

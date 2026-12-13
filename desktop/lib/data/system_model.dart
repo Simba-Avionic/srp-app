@@ -13,9 +13,7 @@ class OptionDef {
 class MethodDef {
   final String name;
   final String slug;
-  final int id;
   final String inType;
-  final String outType;
   final MethodControl control;
   final bool confirm;
   final List<OptionDef> options;
@@ -23,9 +21,7 @@ class MethodDef {
   const MethodDef({
     required this.name,
     required this.slug,
-    required this.id,
     required this.inType,
-    required this.outType,
     required this.control,
     required this.confirm,
     required this.options,
@@ -35,20 +31,14 @@ class MethodDef {
 class EventDef {
   final String name;
   final String slug;
-  final int id;
-  final String type;
   final List<String>? fields;
-  final num? divisor;
   final String? unit;
   final int? smoothing;
 
   const EventDef({
     required this.name,
     required this.slug,
-    required this.id,
-    required this.type,
     required this.fields,
-    required this.divisor,
     required this.unit,
     required this.smoothing,
   });

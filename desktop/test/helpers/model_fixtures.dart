@@ -12,9 +12,7 @@ MethodDef makeMethod({
   return MethodDef(
     name: name,
     slug: name.toLowerCase(),
-    id: 1,
     inType: inType,
-    outType: 'bool',
     control: control,
     confirm: confirm,
     options: options,
@@ -46,7 +44,6 @@ MethodDef makeVoidMethod({String name = 'Reset', bool confirm = false}) {
 
 EventDef makeEvent({
   String name = 'levelEvent',
-  String type = 'int16',
   List<String>? fields,
   String? unit,
   int? smoothing,
@@ -54,10 +51,7 @@ EventDef makeEvent({
   return EventDef(
     name: name,
     slug: name.toLowerCase(),
-    id: 32769,
-    type: type,
     fields: fields,
-    divisor: null,
     unit: unit,
     smoothing: smoothing,
   );

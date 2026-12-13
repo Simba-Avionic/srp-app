@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -19,14 +18,12 @@ from someipy.logging import set_someipy_log_level
 
 from api.common import ecu_offline_response, error_response, method_result_response, no_reply_response
 from api.save_to_file.router import save_router, set_columns, stop_collecting
-from codegen.model import MethodSpec, load_manifest
-from proxy.app.codec import InputError, parse_argument
-from proxy.app.method_errors import EcuOfflineError
-from proxy.app.service_client import ServiceClient
+from codegen.definitions import parse_json
+from codegen.model import MANIFEST_PATH, REPO_ROOT, MethodSpec, load_manifest
+from proxy.app.codec import Codec, InputError, parse_argument
+from proxy.app.service_client import EcuOfflineError, ServiceClient
 from proxy.app.services.service_discovery import initialize_service_discovery
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_PATH = REPO_ROOT / "generated" / "system.json"
 LOGS_DIR = Path(os.environ.get("SRP_LOGS_DIR") or REPO_ROOT / "logs")
 LOG_FILE_PATTERN = "app_{time}.log"
 LOG_ROTATION = "2 GB"
@@ -67,7 +64,8 @@ def _configure_logging() -> None:
 _configure_logging()
 
 manifest = load_manifest(MANIFEST_PATH)
-clients = [ServiceClient(service, manifest) for service in manifest.services]
+codec = Codec(manifest.structs)
+clients = [ServiceClient(service, codec) for service in manifest.services]
 
 sio = AsyncServer(
     async_mode="asgi",
@@ -120,7 +118,7 @@ def _method_handler(client: ServiceClient, method: MethodSpec) -> Callable[[Requ
 
 async def _json_body(request: Request) -> object:
     try:
-        return json.loads(await request.body())
+        return parse_json((await request.body()).decode())
     except ValueError as error:
         raise InputError(f"the body is not valid JSON: {error}") from error
 
@@ -163,9 +161,7 @@ for service_client in clients:
 async def log_requests(request: Request, call_next: Callable[[Request], Awaitable[Any]]) -> Any:
     start = perf_counter()
     response = await call_next(request)
-    logging.getLogger("api.request").info(
-        "%s %s -> %s in %.2f ms", request.method, request.url.path, response.status_code, (perf_counter() - start) * 1000
-    )
+    logger.info("{} {} -> {} in {:.2f} ms", request.method, request.url.path, response.status_code, (perf_counter() - start) * 1000)
     return response
 
 

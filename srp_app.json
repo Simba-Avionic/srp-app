@@ -1,5 +1,4 @@
 {
-  "client_port_base": 10319,
   "known_definition_defects": [
     "someip.MainService.NewHBStatus"
   ],

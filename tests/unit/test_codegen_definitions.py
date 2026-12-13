@@ -6,14 +6,14 @@ from typing import Any
 
 import pytest
 
-from codegen.definitions import DefinitionError, Definitions, load_definitions
+from codegen.definitions import Definitions, InputError, load_definitions
+from tests.manifest_helpers import SUBMODULE_SOMEIP
 
 pytestmark = pytest.mark.unit
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SUBMODULE_SOMEIP = REPO_ROOT / "system_definition" / "someip"
 SUBMODULE_DEFECTS = ["someip.MainService.NewHBStatus"]
 SERVICE_ID = 600
+NESTING_DEEPER_THAN_PYTHON_RECURSES = 100_000
 
 
 def make_method(method_id: int, in_type: str = "void", out_type: str = "void") -> dict[str, Any]:
@@ -36,12 +36,12 @@ def make_file(services: dict[str, Any] | None = None, structs: dict[str, Any] | 
     return {"package": "srp.apps", "someip": services or {}, "data_structure": structs or {}, **extra}
 
 
-def make_definitions(tmp_path: Path, files: dict[str, dict[str, Any]]) -> Path:
+def make_definitions(tmp_path: Path, files: dict[str, dict[str, Any] | str]) -> Path:
     root = tmp_path / "someip"
     for name, document in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(document), encoding="utf-8")
+        path.write_text(document if isinstance(document, str) else json.dumps(document), encoding="utf-8")
     return root
 
 
@@ -73,10 +73,9 @@ def test_should_load_every_service_with_structs_resolved_when_reading_the_submod
     )
 
     # when
-    definitions = load_definitions(SUBMODULE_SOMEIP, SUBMODULE_DEFECTS)
+    summary = make_summary(load_definitions(SUBMODULE_SOMEIP, SUBMODULE_DEFECTS))
 
     # then
-    summary = make_summary(definitions)
     assert (
         len(summary["services"]),
         summary["structs"],
@@ -109,13 +108,29 @@ def test_should_keep_one_struct_when_two_files_define_it_identically(tmp_path: P
 def test_should_ignore_a_key_when_known_definition_defects_lists_its_path(tmp_path: Path):
     # given
     root = make_definitions(tmp_path, {"a.json": make_file({"Main": make_service(NewHBStatus={"id": 0x8002})})})
-    expected = frozenset({"someip.Main.NewHBStatus"})
+    expected = ["Main"]
 
     # when
     definitions = load_definitions(root, ["someip.Main.NewHBStatus"])
 
     # then
-    assert definitions.defects == expected
+    assert [service.name for service in definitions.services] == expected
+
+
+def test_should_order_methods_and_events_by_id_when_the_file_lists_them_otherwise(tmp_path: Path):
+    # given
+    service = make_service(
+        methods={"Late": make_method(7), "Early": make_method(2)},
+        events={"newLate": make_event(0x8009), "newEarly": make_event(0x8003)},
+    )
+    root = make_definitions(tmp_path, {"a.json": make_file({"S": service})})
+    expected = (["Early", "Late"], ["newEarly", "newLate"])
+
+    # when
+    loaded = load_definitions(root).services[0]
+
+    # then
+    assert ([method.name for method in loaded.methods], [event.name for event in loaded.events]) == expected
 
 
 def test_should_allow_the_same_member_slug_when_the_services_differ(tmp_path: Path):
@@ -187,37 +202,37 @@ def test_should_allow_the_same_member_slug_when_the_services_differ(tmp_path: Pa
         pytest.param(
             {"a.json": make_file({"S": make_service(methods={"Go": make_method(1)}, events={"go": make_event(0x8001)})})},
             [],
-            "someip.S.events.go and someip.S.methods.Go share the lowercase name 'go'",
+            "someip/a.json: someip.S.events.go and someip.S.methods.Go share the lowercase name 'go'",
             id="duplicate-member-slug",
         ),
         pytest.param(
             {"a.json": make_file({"Save": make_service()})},
             [],
-            "someip.Save: the path /save is reserved by srp-app",
+            "someip/a.json: someip.Save: the path /save is reserved by srp-app",
             id="reserved-slug",
         ),
         pytest.param(
             {"a.json": make_file({"S": make_service(methods={"set-mode": make_method(1)})})},
             [],
-            "someip.S.methods.set-mode: name must match [A-Za-z][A-Za-z0-9_]*",
+            "someip/a.json: someip.S.methods.set-mode: name must match [A-Za-z][A-Za-z0-9_]*",
             id="bad-name",
         ),
         pytest.param(
             {"a.json": make_file(structs={"Outer": {"inner": "Inner"}, "Inner": {"x": "uint8"}})},
             [],
-            "data_structure.Outer.inner: type 'Inner' is not a primitive",
+            "someip/a.json: data_structure.Outer.inner: type 'Inner' is not a primitive",
             id="nested-struct",
         ),
         pytest.param(
             {"a.json": make_file({"S": make_service(methods={"M": make_method(1, in_type="Nope")})})},
             [],
-            "someip.S.methods.M.data_structure.in: unknown type 'Nope'",
+            "someip/a.json: someip.S.methods.M.data_structure.in: unknown type 'Nope'",
             id="unknown-type",
         ),
         pytest.param(
             {"a.json": make_file({"S": make_service(events={"E": make_event(0x8001, None)})})},
             [],
-            "someip.S.events.E.data_structure.out: unknown or void type 'void'",
+            "someip/a.json: someip.S.events.E.data_structure.out: unknown or void type 'void'",
             id="void-event",
         ),
         pytest.param(
@@ -226,18 +241,150 @@ def test_should_allow_the_same_member_slug_when_the_services_differ(tmp_path: Pa
             "someip/a.json: endian 'big' is not supported (only 'little')",
             id="big-endian",
         ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(methods={"A": make_method(1), "B": make_method(1)})})},
+            [],
+            "someip/a.json: someip.S.methods.B and someip.S.methods.A share the method id 1",
+            id="duplicate-method-id",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(events={"a": make_event(0x8001), "b": make_event(0x8001)})})},
+            [],
+            "someip/a.json: someip.S.events.b and someip.S.events.a share the event id 32769",
+            id="duplicate-event-id",
+        ),
+        pytest.param(
+            {"a.json": make_file(structs={"Empty": {}})},
+            [],
+            "someip/a.json: data_structure.Empty has no fields",
+            id="empty-struct",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(0)})},
+            [],
+            "someip/a.json: someip.S.service_id must be an integer from 1 to 65534, got 0",
+            id="service-id-zero",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(0xFFFF)})},
+            [],
+            "someip/a.json: someip.S.service_id must be an integer from 1 to 65534, got 65535",
+            id="service-id-reserved",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(methods={"M": make_method(True)})})},
+            [],
+            "someip/a.json: someip.S.methods.M.id must be an integer from 0 to 32767, got True",
+            id="bool-id",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(600)}), "b.json": make_file({"S": make_service(601)})},
+            [],
+            "someip/b.json: someip.S is already defined in someip/a.json",
+            id="service-in-two-files",
+        ),
+        pytest.param(
+            {"a.json": make_file({"Admin": make_service()})},
+            [],
+            "someip/a.json: someip.Admin: the path /admin is reserved by srp-app",
+            id="reserved-admin-slug",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(events={"Connect": make_event(0x8001)})})},
+            [],
+            "someip/a.json: someip.S.events.Connect: the Socket.IO event 'connect' is reserved",
+            id="reserved-event-slug",
+        ),
+        pytest.param(
+            {
+                "a.json": make_file(
+                    {
+                        "a_b": make_service(600, events={"e": make_event(0x8001)}),
+                        "a": make_service(601, events={"b_e": make_event(0x8001)}),
+                    }
+                )
+            },
+            [],
+            "someip.a.events.b_e and someip.a_b.events.e share the CSV column 'a_b_e'",
+            id="csv-column-collision",
+        ),
+        pytest.param(
+            {"a.json": '{"someip": {"S": {"service_id": 600, "methods": {"M": {"id": 1}, "M": {"id": 2}}}}}'},
+            [],
+            "someip/a.json: cannot read: duplicate key 'M'",
+            id="duplicate-json-key",
+        ),
+        pytest.param(
+            {"a.json": '{"someip": {"S": {"service_id": NaN}}}'},
+            [],
+            "someip/a.json: cannot read: NaN is not a number",
+            id="nan",
+        ),
+        pytest.param(
+            {"a.json": '{"someip": {"S": {"service_id": 1e400}}}'},
+            [],
+            "someip/a.json: cannot read: 1e400 is not a finite number",
+            id="infinite-number",
+        ),
+        pytest.param(
+            {"a.json": "[" * NESTING_DEEPER_THAN_PYTHON_RECURSES + "]" * NESTING_DEEPER_THAN_PYTHON_RECURSES},
+            [],
+            "someip/a.json: cannot read: the JSON nests too deeply",
+            id="deep-nesting",
+        ),
+        pytest.param(
+            {"a.json": make_file(structs={"uint8": {"x": "float32"}})},
+            [],
+            "someip/a.json: data_structure.uint8: name must match [A-Za-z][A-Za-z0-9_]* and not be a primitive or void",
+            id="struct-named-like-a-primitive",
+        ),
+        pytest.param(
+            {"a.json": make_file(structs={"void": {"x": "uint8"}})},
+            [],
+            "someip/a.json: data_structure.void: name must match [A-Za-z][A-Za-z0-9_]* and not be a primitive or void",
+            id="struct-named-void",
+        ),
+        pytest.param(
+            {"a.json": make_file(structs={"a b": {"x": "uint8"}})},
+            [],
+            "someip/a.json: data_structure.a b: name must match [A-Za-z][A-Za-z0-9_]* and not be a primitive or void",
+            id="bad-struct-name",
+        ),
+        pytest.param(
+            {"a.json": make_file(structs={"Point": {"x$": "uint8"}})},
+            [],
+            "someip/a.json: data_structure.Point.x$: name must match [A-Za-z][A-Za-z0-9_]*",
+            id="bad-field-name",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(methods={"M": {**make_method(1), "desc": ["not", "text"]}})})},
+            [],
+            "someip/a.json: someip.S.methods.M.desc must be a string, got ['not', 'text']",
+            id="desc-not-text",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(major_version=256)})},
+            [],
+            "someip/a.json: someip.S.major_version must be an integer from 0 to 255, got 256",
+            id="major-version-too-large",
+        ),
+        pytest.param(
+            {"a.json": make_file({"S": make_service(minor_version=-1)})},
+            [],
+            "someip/a.json: someip.S.minor_version must be an integer from 0 to 4294967295, got -1",
+            id="negative-minor-version",
+        ),
     ],
 )
 def test_should_name_the_file_or_path_when_the_definition_breaks_a_rule(
-    tmp_path: Path, files: dict[str, dict[str, Any]], known_defects: list[str], expected: str
+    tmp_path: Path, files: dict[str, dict[str, Any] | str], known_defects: list[str], expected: str
 ):
     # given
     root = make_definitions(tmp_path, files)
-    expected_message = expected.format(root=tmp_path)
 
     # when
-    with pytest.raises(DefinitionError) as error:
+    with pytest.raises(InputError) as error:
         load_definitions(root, known_defects)
 
     # then
-    assert str(error.value) == expected_message
+    assert str(error.value) == expected

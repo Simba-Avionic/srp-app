@@ -1,25 +1,35 @@
 from __future__ import annotations
 
 import json
+import math
+import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from codegen.definitions import PRIMITIVES, VOID, Definitions, Event, Method, Service, slug
+from codegen.definitions import (
+    BOOL,
+    BYTE_ORDER,
+    FLOAT_TYPES,
+    INTEGER_RANGES,
+    PRIMITIVE_FORMATS,
+    PRIMITIVES,
+    VOID,
+    Definitions,
+    Event,
+    Method,
+    Service,
+    parse_json,
+    slug,
+)
 from codegen.overlay import MAX_PORT, EventOverlay, MethodOverlay, Option, Overlay, ServiceOverlay
 
-INTEGER_RANGES = {
-    "uint8": (0, 2**8 - 1),
-    "uint16": (0, 2**16 - 1),
-    "uint32": (0, 2**32 - 1),
-    "uint64": (0, 2**64 - 1),
-    "int8": (-(2**7), 2**7 - 1),
-    "int16": (-(2**15), 2**15 - 1),
-    "int32": (-(2**31), 2**31 - 1),
-    "int64": (-(2**63), 2**63 - 1),
-}
-FLOAT_TYPES = frozenset({"float32", "float64"})
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MANIFEST_RELATIVE_PATH = Path("generated/system.json")
+MANIFEST_PATH = REPO_ROOT / MANIFEST_RELATIVE_PATH
 NUMERIC_TYPES = FLOAT_TYPES | INTEGER_RANGES.keys()
+# Dart compiled to JavaScript holds integers as doubles; a larger option value would not compile for the web.
+MAX_SAFE_INTEGER = 2**53 - 1
 
 
 class ManifestError(ValueError):
@@ -72,30 +82,30 @@ def build_manifest(definitions: Definitions, overlay: Overlay, commit: str) -> M
     _check_overlay_names(definitions, overlay)
     base = overlay.client_port_base
     if base + len(definitions.services) - 1 > MAX_PORT:
-        raise ManifestError(f"srp_app.json client_port_base {base} leaves no room for {len(definitions.services)} services")
+        raise ManifestError(f"{overlay.source}: client_port_base {base} leaves no room for {len(definitions.services)} services")
     return Manifest(
         system_definition_commit=commit,
         structs=dict(sorted(definitions.structs.items())),
         services=tuple(
-            _service(service, overlay.services.get(service.name, ServiceOverlay()), base + index)
+            _service(service, overlay.services.get(service.name, ServiceOverlay()), base + index, overlay.source)
             for index, service in enumerate(definitions.services)
         ),
     )
 
 
 def dump_manifest(manifest: Manifest) -> str:
-    return json.dumps(asdict(manifest), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    return json.dumps(asdict(manifest), indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
 
 
 def load_manifest(path: Path) -> Manifest:
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = parse_json(path.read_text(encoding="utf-8"))
         return Manifest(
             system_definition_commit=document["system_definition_commit"],
             structs={name: tuple((field, type_) for field, type_ in fields) for name, fields in document["structs"].items()},
             services=tuple(_service_from_json(service) for service in document["services"]),
         )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+    except (OSError, KeyError, TypeError, ValueError) as error:
         raise ManifestError(f"{path}: not a valid manifest ({error!r}); run `make generate`") from error
 
 
@@ -104,19 +114,23 @@ def _check_overlay_names(definitions: Definitions, overlay: Overlay) -> None:
     for service_name, service_overlay in overlay.services.items():
         service = services.get(service_name)
         if service is None:
-            raise ManifestError(f"srp_app.json services.{service_name}: no such service (known: {', '.join(sorted(services))})")
-        _check_members(service_overlay.methods, {method.name for method in service.methods}, f"services.{service_name}.methods")
-        _check_members(service_overlay.events, {event.name for event in service.events}, f"services.{service_name}.events")
+            raise ManifestError(f"{overlay.source}: services.{service_name}: no such service (known: {', '.join(sorted(services))})")
+        _check_members(
+            service_overlay.methods, {method.name for method in service.methods}, f"{overlay.source}: services.{service_name}.methods"
+        )
+        _check_members(
+            service_overlay.events, {event.name for event in service.events}, f"{overlay.source}: services.{service_name}.events"
+        )
 
 
 def _check_members(entries: dict[str, Any], known: set[str], dotted: str) -> None:
     for name in entries:
         if name not in known:
-            raise ManifestError(f"srp_app.json {dotted}.{name}: no such member (known: {', '.join(sorted(known)) or 'none'})")
+            raise ManifestError(f"{dotted}.{name}: no such member (known: {', '.join(sorted(known)) or 'none'})")
 
 
-def _service(service: Service, overlay: ServiceOverlay, client_port: int) -> ServiceSpec:
-    dotted = f"services.{service.name}"
+def _service(service: Service, overlay: ServiceOverlay, client_port: int, source: str) -> ServiceSpec:
+    dotted = f"{source}: services.{service.name}"
     return ServiceSpec(
         name=service.name,
         slug=slug(service.name),
@@ -137,11 +151,14 @@ def _service(service: Service, overlay: ServiceOverlay, client_port: int) -> Ser
 def _method(method: Method, overlay: MethodOverlay, dotted: str) -> MethodSpec:
     control = overlay.control or ("send" if method.in_type == VOID else "text")
     if (control == "send") != (method.in_type == VOID):
-        raise ManifestError(f"srp_app.json {dotted}.control: {control} does not fit input type {method.in_type}")
+        raise ManifestError(f"{dotted}.control: {control} does not fit input type {method.in_type}")
     if control in {"text", "buttons"} and method.in_type not in PRIMITIVES:
-        raise ManifestError(f"srp_app.json {dotted}.control: {control} needs a primitive input, got {method.in_type}")
+        raise ManifestError(f"{dotted}.control: {control} needs a primitive input, got {method.in_type}")
     for index, option in enumerate(overlay.options):
-        check_value(method.in_type, option.value, f"srp_app.json {dotted}.options[{index}].value")
+        where = f"{dotted}.options[{index}].value"
+        check_value(method.in_type, option.value, where)
+        if isinstance(option.value, int) and abs(option.value) > MAX_SAFE_INTEGER:
+            raise ManifestError(f"{where}: {option.value!r} is beyond ±{MAX_SAFE_INTEGER}, the largest integer the web UI can hold")
     return MethodSpec(
         name=method.name,
         slug=slug(method.name),
@@ -155,10 +172,11 @@ def _method(method: Method, overlay: MethodOverlay, dotted: str) -> MethodSpec:
 
 
 def _event(event: Event, overlay: EventOverlay, dotted: str) -> EventSpec:
-    if overlay.divisor is not None and event.type not in NUMERIC_TYPES:
-        raise ManifestError(f"srp_app.json {dotted}.divisor: needs a numeric event, got {event.type}")
-    if overlay.smoothing is not None and event.type not in NUMERIC_TYPES:
-        raise ManifestError(f"srp_app.json {dotted}.smoothing: needs a numeric event, got {event.type}")
+    for key, value in (("divisor", overlay.divisor), ("unit", overlay.unit), ("smoothing", overlay.smoothing)):
+        if value is not None and event.type not in NUMERIC_TYPES:
+            raise ManifestError(f"{dotted}.{key}: needs a numeric event, got {event.type}")
+    if overlay.divisor is not None and event.type in FLOAT_TYPES:
+        raise ManifestError(f"{dotted}.divisor: a {event.type} is already in engineering units")
     return EventSpec(
         name=event.name,
         slug=slug(event.name),
@@ -171,8 +189,8 @@ def _event(event: Event, overlay: EventOverlay, dotted: str) -> EventSpec:
 
 
 def check_value(type_name: str, value: Any, where: str) -> None:
-    if type_name == "bool":
-        if not isinstance(value, bool) and value not in (0, 1):
+    if type_name == BOOL:
+        if not isinstance(value, bool) and not (isinstance(value, int) and value in (0, 1)):
             raise ManifestError(f"{where}: {value!r} is not a bool (use true, false, 0 or 1)")
         return
     if type_name in INTEGER_RANGES:
@@ -183,6 +201,12 @@ def check_value(type_name: str, value: Any, where: str) -> None:
     if type_name in FLOAT_TYPES:
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise ManifestError(f"{where}: {value!r} is not a {type_name}")
+        try:
+            struct.pack(BYTE_ORDER + PRIMITIVE_FORMATS[type_name], value)
+        except OverflowError as error:
+            raise ManifestError(f"{where}: {value!r} does not fit a {type_name}") from error
+        if not math.isfinite(value):
+            raise ManifestError(f"{where}: {value!r} is not a finite number")
         return
     raise ManifestError(f"{where}: type {type_name} takes no value")
 

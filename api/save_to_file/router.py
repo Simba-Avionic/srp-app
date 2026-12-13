@@ -12,6 +12,8 @@ current_file_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(os.path.dirname(current_file_dir))
 csv_dir = os.environ.get("SRP_CSV_DATA_DIR") or os.path.join(project_root, "desktop", "data", "csv")
 csv_filename = os.path.join(csv_dir, "data.csv")
+ROTATED_NAME_FORMAT = "data_%Y%m%d_%H%M%S_%f.csv"
+CSV_LINE_END = b"\r\n"
 
 os.makedirs(csv_dir, exist_ok=True)
 
@@ -19,7 +21,6 @@ csv_lock = asyncio.Lock()
 
 save_task = None
 collect_data_flag = False
-first_write = True
 
 _data_columns: list[tuple[str, Callable[[], object]]] = []
 header = ["timestamp"]
@@ -29,7 +30,7 @@ def set_columns(columns: list[tuple[str, Callable[[], object]]]) -> None:
     global _data_columns, header
     _data_columns = columns
     header = ["timestamp"] + [name for name, _ in columns]
-    logger.info(f"CSV file will be saved to: {csv_filename} with {len(header)} columns")
+    logger.info("CSV file will be saved to: {} with {} columns", csv_filename, len(header))
 
 
 def _format_value(value) -> str:
@@ -50,33 +51,30 @@ def _collect_row() -> list[str]:
     return row
 
 
-async def write_row_to_csv(row, is_header=False):
-    global first_write
+async def write_row_to_csv(row: list[str]) -> None:
     try:
         async with csv_lock:
-            with open(csv_filename, mode="a", newline="", encoding="utf-8") as file:
-                writer = csv.writer(file)
-                if is_header and first_write:
-                    writer.writerow(header)
-                    logger.info(f"Wrote CSV header with {len(header)} columns")
-                    first_write = False
-                elif not is_header:
-                    writer.writerow(row)
-                file.flush()
-                os.fsync(file.fileno())
+            _append_row(row)
     except Exception as e:
         logger.exception("Error writing to CSV file '{}': {}", csv_filename, e)
         raise
 
 
+def _append_row(row: list[str]) -> None:
+    with open(csv_filename, mode="a", newline="", encoding="utf-8") as file:
+        csv.writer(file).writerow(row)
+        file.flush()
+        os.fsync(file.fileno())
+
+
 async def save_to_csv(data_generator):
-    global collect_data_flag, first_write
+    global collect_data_flag
     row_count = 0
 
     try:
-        logger.info(f"Starting to save data to CSV file: {csv_filename}")
-        if first_write:
-            await write_row_to_csv(None, is_header=True)
+        logger.info("Starting to save data to CSV file: {}", csv_filename)
+        async with csv_lock:
+            _start_file()
 
         async for row in data_generator:
             if not collect_data_flag:
@@ -86,14 +84,35 @@ async def save_to_csv(data_generator):
             row_count += 1
             if row_count % 100 == 0:
                 non_empty = sum(1 for cell in row[1:] if cell != "")
-                logger.info(f"Saved {row_count} rows (last row non-empty fields: {non_empty})")
+                logger.info("Saved {} rows (last row non-empty fields: {})", row_count, non_empty)
 
-        logger.info(f"Finished saving. Total rows saved: {row_count}")
+        logger.info("Finished saving. Total rows saved: {}", row_count)
     except Exception as e:
         logger.exception("Error in save_to_csv: {}", e)
     finally:
         collect_data_flag = False
         logger.info("Save task finished, collect_data_flag reset to False")
+
+
+def _start_file() -> None:
+    if os.path.exists(csv_filename) and os.path.getsize(csv_filename) > 0:
+        with open(csv_filename, newline="", encoding="utf-8") as file:
+            existing_header = next(csv.reader(file), [])
+        if existing_header == header:
+            _end_last_line()
+            return
+        rotated = os.path.join(csv_dir, datetime.now().strftime(ROTATED_NAME_FORMAT))
+        os.replace(csv_filename, rotated)
+        logger.warning("CSV columns changed, moved the old file to {}", rotated)
+    _append_row(header)
+
+
+def _end_last_line() -> None:
+    # A run that died mid-row leaves no line ending; without one the next row would join the broken one.
+    with open(csv_filename, "rb+") as file:
+        file.seek(-1, os.SEEK_END)
+        if file.read(1) != b"\n":
+            file.write(CSV_LINE_END)
 
 
 async def collect_manager_data():
@@ -104,11 +123,11 @@ async def collect_manager_data():
         row_count += 1
         if row_count % 100 == 0:
             non_empty = sum(1 for cell in row[1:] if cell != "")
-            logger.debug(f"Collected {row_count} rows (non-empty fields: {non_empty})")
+            logger.debug("Collected {} rows (non-empty fields: {})", row_count, non_empty)
         yield row
         await asyncio.sleep(0.1)
 
-    logger.info(f"Stopped data collection. Total rows collected: {row_count}")
+    logger.info("Stopped data collection. Total rows collected: {}", row_count)
 
 
 save_router = APIRouter(prefix="/save", tags=["save"])
@@ -116,7 +135,7 @@ save_router = APIRouter(prefix="/save", tags=["save"])
 
 @save_router.post("/start")
 async def start_collecting():
-    global collect_data_flag, save_task, first_write
+    global collect_data_flag, save_task
 
     if collect_data_flag and save_task and not save_task.done():
         return {"status": "Already collecting data", "file": csv_filename}
@@ -127,7 +146,7 @@ async def start_collecting():
     collect_data_flag = True
     data_generator = collect_manager_data()
     save_task = asyncio.create_task(save_to_csv(data_generator))
-    logger.info(f"Started collecting data to file: {csv_filename}")
+    logger.info("Started collecting data to file: {}", csv_filename)
     return {"status": "Started collecting data", "file": csv_filename}
 
 
@@ -153,15 +172,12 @@ async def stop_collecting():
 
 @save_router.post("/reset")
 async def reset_csv_file():
-    global first_write, collect_data_flag, save_task
-
     if collect_data_flag:
         return {"status": "error", "message": "Stop collecting before reset"}
 
     if os.path.exists(csv_filename):
         os.remove(csv_filename)
 
-    first_write = True
     logger.info("CSV file reset: {}", csv_filename)
     return {"status": "CSV file reset", "file": csv_filename}
 

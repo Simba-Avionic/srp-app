@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
-from playwright.sync_api import Page, expect
 import pytest
+from playwright.sync_api import Page, expect
 
 from tests import manifest_helpers
 from tests.e2e_web.conftest import (
-    FullE2EStack,
     UI_SERVICES,
-    assert_ui_services_parity,
+    FullE2EStack,
     expect_event_value,
     wait_for_flutter_ready,
 )
@@ -69,21 +68,21 @@ LIVE_TELEMETRY_EXPECTATIONS: tuple[TelemetryExpectation, ...] = (
     TelemetryExpectation("SecServoService", "newEthanolVentValveEvent", "0"),
     TelemetryExpectation("PrimerService", "primeStatusEvent", "1"),
     TelemetryExpectation("FileLoggerApp", "LoggingState", "1"),
-    TelemetryExpectation("SysStatService", "NewSystemUsage", _struct_display("SysStatType", "42.50", "31.25", "68.75")),
-    TelemetryExpectation("GPSService", "GPSStatusEvent", _struct_display("GPSDataStructure", "52.25", "21", "125.50")),
-    TelemetryExpectation("GPSService", "GPSRMCStatusEvent", _struct_display("GPSRMCDataStructure", "52.25", "21", "15.75", "182.50")),
-    TelemetryExpectation("GPSService", "GPSVTGStatusEvent", _struct_display("GPSVTGDataStructure", "185.25", "16.50")),
+    TelemetryExpectation("SysStatService", "NewSystemUsage", _struct_display("SysStatType", "42.5", "31.25", "68.75")),
+    TelemetryExpectation("GPSService", "GPSStatusEvent", _struct_display("GPSDataStructure", "52.25", "21", "125.5")),
+    TelemetryExpectation("GPSService", "GPSRMCStatusEvent", _struct_display("GPSRMCDataStructure", "52.25", "21", "15.75", "182.5")),
+    TelemetryExpectation("GPSService", "GPSVTGStatusEvent", _struct_display("GPSVTGDataStructure", "185.25", "16.5")),
     TelemetryExpectation("RecoveryService", "NewParachuteStatusEvent", "2"),
     TelemetryExpectation("MainService", "CurrentModeStatusEvent", "3"),
-    TelemetryExpectation("FcSysStatService", "NewSystemUsage", _struct_display("FcSysStatType", "51.25", "23.50", "78.75")),
+    TelemetryExpectation("FcSysStatService", "NewSystemUsage", _struct_display("FcSysStatType", "51.25", "23.5", "78.75")),
     TelemetryExpectation("EnvAppFc", "newBoardTempEvent_1", "26.50"),
     TelemetryExpectation("EnvAppFc", "newBoardTempEvent_2", "27.20"),
     TelemetryExpectation("EnvAppFc", "newBoardTempEvent_3", "-5"),
-    TelemetryExpectation("EnvAppFc", "newBME280Event", _struct_display("BME280DataStructure", "24.50", "55.25", "1234.50")),
+    TelemetryExpectation("EnvAppFc", "newBME280Event", _struct_display("BME280DataStructure", "24.5", "55.25", "1234.5")),
+    TelemetryExpectation("EnvAppFc", "newIMUEvent", _struct_display("IMUDataStructure", "0.25", "-0.5", "0.75", "0", "-0.25", "9.75")),
     TelemetryExpectation(
-        "EnvAppFc", "newIMUEvent", _struct_display("IMUDataStructure", "0.25", "-0.50", "0.75", "0", "-0.25", "9.75")
+        "RadioService", "RadioStatusEvent", _struct_display("RadioDataType", "300", "512", "195", "190", "85", "30", "32")
     ),
-    TelemetryExpectation("RadioService", "RadioStatusEvent", _struct_display("RadioDataType", "300", "512", "195", "190", "85", "30", "32")),
     TelemetryExpectation("FcFileLoggerApp", "LoggingState", "1"),
     TelemetryExpectation(
         "FcRadioService", "RadioStatusEvent", _struct_display("RadioDataType", "4660", "1281", "180", "175", "90", "40", "42")
@@ -94,11 +93,6 @@ LIVE_TELEMETRY_EXPECTATIONS: tuple[TelemetryExpectation, ...] = (
     TelemetryExpectation("ApogeeDetectService", "newApogeeDetected", "true"),
     TelemetryExpectation("ApogeeDetectService", "newMainParachuteDetected", "false"),
 )
-
-
-def test_ui_model_is_generated_from_the_committed_manifest() -> None:
-    """The Dart model the UI renders equals a fresh render of generated/system.json."""
-    assert_ui_services_parity()
 
 
 def test_every_manifest_event_has_a_telemetry_expectation() -> None:

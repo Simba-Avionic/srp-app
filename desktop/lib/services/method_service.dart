@@ -5,14 +5,18 @@ import 'base.dart';
 
 class MethodRequestException implements Exception {
   final int statusCode;
+  final bool sent;
 
-  const MethodRequestException(this.statusCode);
+  const MethodRequestException(this.statusCode, {this.sent = false});
 
   /// 503: the backend could not find the ECU and did not send the command.
   bool get notSent => statusCode == 503;
 
   /// 504: the command went out but the ECU did not confirm it.
   bool get sentNotConfirmed => statusCode == 504;
+
+  /// 502 with `"sent": true`: the ECU confirmed, but its reply does not decode.
+  bool get sentReplyUnreadable => statusCode == 502 && sent;
 
   @override
   String toString() => 'Exception: Error: $statusCode';
@@ -71,7 +75,10 @@ class MethodService {
     }
 
     if (response.statusCode != 200) {
-      throw MethodRequestException(response.statusCode);
+      throw MethodRequestException(
+        response.statusCode,
+        sent: _bodySaysSent(response.body),
+      );
     }
 
     try {
@@ -82,6 +89,15 @@ class MethodService {
       return decoded;
     } catch (e) {
       throw Exception('Invalid response: $e');
+    }
+  }
+
+  static bool _bodySaysSent(String body) {
+    try {
+      final decoded = json.decode(body);
+      return decoded is Map && decoded['sent'] == true;
+    } on FormatException {
+      return false;
     }
   }
 }

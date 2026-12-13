@@ -36,9 +36,8 @@ def _dart_method(method: MethodSpec) -> str:
         for option in method.options
     )
     return (
-        f"MethodDef(name: {_string(method.name)}, slug: {_string(method.slug)}, id: {method.id}, "
-        f"inType: {_string(method.in_type)}, outType: {_string(method.out_type)}, control: MethodControl.{method.control}, "
-        f"confirm: {_bool(method.confirm)}, options: [{options}])"
+        f"MethodDef(name: {_string(method.name)}, slug: {_string(method.slug)}, inType: {_string(method.in_type)}, "
+        f"control: MethodControl.{method.control}, confirm: {_bool(method.confirm)}, options: [{options}])"
     )
 
 
@@ -46,9 +45,8 @@ def _dart_event(manifest: Manifest, event: EventSpec) -> str:
     fields = manifest.structs.get(event.type)
     field_list = "null" if fields is None else "[" + ", ".join(_string(name) for name, _ in fields) + "]"
     return (
-        f"EventDef(name: {_string(event.name)}, slug: {_string(event.slug)}, id: {event.id}, type: {_string(event.type)}, "
-        f"fields: {field_list}, divisor: {_optional_number(event.divisor)}, unit: {_optional_string(event.unit)}, "
-        f"smoothing: {'null' if event.smoothing is None else event.smoothing})"
+        f"EventDef(name: {_string(event.name)}, slug: {_string(event.slug)}, fields: {field_list}, "
+        f"unit: {_optional_string(event.unit)}, smoothing: {'null' if event.smoothing is None else event.smoothing})"
     )
 
 
@@ -62,10 +60,6 @@ def _optional_string(value: str | None) -> str:
 
 def _number(value: int | float | bool) -> str:
     return str(int(value)) if isinstance(value, bool) else repr(value)
-
-
-def _optional_number(value: int | float | None) -> str:
-    return "null" if value is None else _number(value)
 
 
 def _bool(value: bool) -> str:

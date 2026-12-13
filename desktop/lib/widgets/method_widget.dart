@@ -23,6 +23,8 @@ class MethodWidget extends StatefulWidget {
 }
 
 class _MethodWidgetState extends State<MethodWidget> {
+  static const _rejectedLabel = 'Rejected (false)';
+
   String _result = '';
   int _requestSeq = 0;
   final TextEditingController _inputController = TextEditingController();
@@ -38,9 +40,11 @@ class _MethodWidgetState extends State<MethodWidget> {
   Future<bool> _confirm(String? valueLabel) async {
     final service = widget.serviceName;
     final method = widget.method.name;
-    final message = valueLabel == null
-        ? 'Send $service $method?'
-        : 'Send $valueLabel to $service $method?';
+    final message = switch (valueLabel) {
+      null => 'Send $service $method?',
+      String label when label.trim().isEmpty => 'Send an empty value to $service $method?',
+      _ => 'Send $valueLabel to $service $method?',
+    };
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -104,7 +108,9 @@ class _MethodWidgetState extends State<MethodWidget> {
         return;
       }
       setState(() {
-        _result = formatDisplayValue(data['result']);
+        final result = data['result'];
+        _result =
+            result == false ? _rejectedLabel : formatDisplayValue(result);
       });
     } catch (e) {
       if (!mounted || seq != _requestSeq) {
@@ -131,6 +137,7 @@ class _MethodWidgetState extends State<MethodWidget> {
     if (error is MethodRequestException) {
       if (error.notSent) return 'Not sent (ECU offline)';
       if (error.sentNotConfirmed) return 'Sent, not confirmed';
+      if (error.sentReplyUnreadable) return 'Sent, reply unreadable';
     }
     return 'Error';
   }
@@ -142,7 +149,10 @@ class _MethodWidgetState extends State<MethodWidget> {
       child: Text(
         _result,
         key: Key('result-$serviceName-$methodName'),
-        style: const TextStyle(fontSize: 12, color: Colors.black54),
+        style: TextStyle(
+          fontSize: 12,
+          color: _result == _rejectedLabel ? Colors.red.shade700 : Colors.black54,
+        ),
         overflow: TextOverflow.ellipsis,
       ),
     );

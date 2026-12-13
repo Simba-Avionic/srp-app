@@ -1,15 +1,15 @@
 """Full-stack Playwright E2E actuation tests verifying real UI clicks -> SOME/IP RPCs.
 
 Every case comes from the manifest: one per option of a ``buttons`` method, one SEND for
-``send`` and ``text`` methods. Commands marked ``confirm`` go through the confirm dialog.
+``send`` and ``text`` methods. The commands in ``CONFIRMED_COMMANDS`` go through the confirm dialog.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from playwright.sync_api import Locator, Page, Request, expect
 import pytest
+from playwright.sync_api import Locator, Page, Request, expect
 
 from tests.e2e_web.conftest import (
     CONFIRM_CANCEL_LABEL,
@@ -33,6 +33,18 @@ pytestmark = [
 
 TEXT_CONTROL_SAMPLE = "1"
 NO_REQUEST_WAIT_MS = 1_000
+
+# Written out, not read from the manifest, so dropping a confirm from srp_app.json fails this suite.
+CONFIRMED_COMMANDS: frozenset[tuple[str, str, str]] = frozenset(
+    {
+        ("EngineService", "SetMode", "ARM"),
+        ("EngineService", "SetMode", "LAUNCH"),
+        ("MainService", "setMode", SEND_SUFFIX),
+        ("PrimerService", "StartPrime", SEND_SUFFIX),
+        ("RecoveryService", "OpenReefedParachute", SEND_SUFFIX),
+        ("RecoveryService", "UnreefeParachute", SEND_SUFFIX),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -68,12 +80,12 @@ def _build_actuation_cases() -> list[ActuationActionCase]:
     for service in UI_SERVICES:
         for method in service.methods:
             if method.control == "buttons":
-                choices = [(option.label, str(option.value), option.confirm) for option in method.options]
+                choices = [(option.label, str(option.value)) for option in method.options]
             elif method.control == "text":
-                choices = [(SEND_SUFFIX, TEXT_CONTROL_SAMPLE, method.confirm)]
+                choices = [(SEND_SUFFIX, TEXT_CONTROL_SAMPLE)]
             else:
-                choices = [(SEND_SUFFIX, "", method.confirm)]
-            for suffix, sim_arg, confirm in choices:
+                choices = [(SEND_SUFFIX, "")]
+            for suffix, sim_arg in choices:
                 cases.append(
                     ActuationActionCase(
                         service_name=service.name,
@@ -83,7 +95,7 @@ def _build_actuation_cases() -> list[ActuationActionCase]:
                         control=method.control,
                         button_semantic_suffix=suffix,
                         sim_arg=sim_arg,
-                        confirm=confirm,
+                        confirm=(service.name, method.name, suffix) in CONFIRMED_COMMANDS,
                     )
                 )
     return cases
@@ -124,16 +136,11 @@ def _click_and_verify_actuation(
             confirm_dialog_button(page, CONFIRM_SEND_LABEL).click()
 
     resp = resp_info.value
-    assert resp.status == 200, (
-        f"{case.test_id}: expected HTTP 200 for POST {expected_path}, got {resp.status}"
-    )
+    assert resp.status == 200, f"{case.test_id}: expected HTTP 200 for POST {expected_path}, got {resp.status}"
     assert resp.request.post_data_json == case.expected_request_body, (
-        f"{case.test_id}: expected POST JSON {case.expected_request_body!r}, "
-        f"got {resp.request.post_data_json!r}"
+        f"{case.test_id}: expected POST JSON {case.expected_request_body!r}, got {resp.request.post_data_json!r}"
     )
-    assert resp.json() == {"result": True}, (
-        f"{case.test_id}: expected JSON response {{'result': True}}, got {resp.json()!r}"
-    )
+    assert resp.json() == {"result": True}, f"{case.test_id}: expected JSON response {{'result': True}}, got {resp.json()!r}"
 
     e2e_stack.assert_exact_sim_rpc(
         sim_service=case.service_name,
@@ -177,3 +184,14 @@ def test_cancelling_the_confirm_dialog_sends_nothing_e2e(
 
     assert [request.url for request in posts] == []
     e2e_stack.assert_no_sim_rpcs(start_offset=offset)
+
+
+def test_should_find_every_confirmed_command_when_building_the_cases() -> None:
+    # given
+    expected = CONFIRMED_COMMANDS
+
+    # when
+    confirmed = {(case.service_name, case.method_name, case.button_semantic_suffix) for case in ALL_ACTUATION_CASES if case.confirm}
+
+    # then
+    assert confirmed == expected

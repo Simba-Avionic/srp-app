@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from functools import cache
 from pathlib import Path
+from typing import Any
 
-from codegen.model import EventSpec, Manifest, MethodSpec, ServiceSpec, load_manifest
+from codegen.model import MANIFEST_PATH, REPO_ROOT, EventSpec, Manifest, ServiceSpec, load_manifest
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_PATH = REPO_ROOT / "generated" / "system.json"
+SUBMODULE_SOMEIP = REPO_ROOT / "system_definition" / "someip"
+REPO_OVERLAY = REPO_ROOT / "srp_app.json"
 CSV_TIMESTAMP_COLUMN = "timestamp"
+VOID = "void"
 
 
 @cache
@@ -26,13 +29,6 @@ def service(name: str) -> ServiceSpec:
         if candidate.name == name:
             return candidate
     raise KeyError(f"{MANIFEST_PATH} has no service {name!r}")
-
-
-def method(service_name: str, method_name: str) -> MethodSpec:
-    for candidate in service(service_name).methods:
-        if candidate.name == method_name:
-            return candidate
-    raise KeyError(f"{MANIFEST_PATH} has no method {service_name}.{method_name}")
 
 
 def event(service_name: str, event_name: str) -> EventSpec:
@@ -56,8 +52,21 @@ def services_with_methods() -> tuple[ServiceSpec, ...]:
     return tuple(spec for spec in services() if spec.methods)
 
 
-def option_value(service_name: str, method_name: str, label: str) -> int | float | bool:
-    for option in method(service_name, method_name).options:
-        if option.label == label:
-            return option.value
-    raise KeyError(f"{MANIFEST_PATH} has no option {label!r} on {service_name}.{method_name}")
+def read_raw_definition(someip_root: Path = SUBMODULE_SOMEIP) -> tuple[dict[str, Any], dict[str, tuple[tuple[str, str], ...]]]:
+    """Services and structs of the definition, read with plain json so tests do not trust codegen to read it."""
+    raw_services: dict[str, Any] = {}
+    structs: dict[str, tuple[tuple[str, str], ...]] = {}
+    for path in sorted(someip_root.rglob("*.json")):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        for name, fields in document.get("data_structure", {}).items():
+            structs[name] = tuple((field, raw_short_type(type_name)) for field, type_name in fields.items())
+        raw_services.update(document.get("someip", {}))
+    return raw_services, structs
+
+
+def raw_short_type(type_name: str) -> str:
+    return type_name.rsplit(".", 1)[-1]
+
+
+def raw_payload_type(entry: dict[str, Any], direction: str) -> str:
+    return raw_short_type(entry.get("data_structure", {}).get(direction, {}).get("type", VOID))

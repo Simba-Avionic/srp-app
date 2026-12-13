@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any
 
 import pytest
 
@@ -27,6 +28,7 @@ from tests.harness import (  # noqa: E402
 
 logger = logging.getLogger(__name__)
 _DEFAULT_SD_PORT = 30490
+SYSTEM_DEFINITION_HINT = "run `git submodule update --init system_definition` (or set SYSTEM_DEFINITION_DIR)"
 
 
 @dataclass
@@ -126,10 +128,7 @@ def srp_simulations_dir() -> Path | None:
     path = find_srp_simulations_dir()
     sys_def = find_system_definition_dir()
     if path is None and sys_def is None:
-        msg = (
-            "Neither srp-simulations nor system_definition repository was found "
-            "(set SRP_SIMULATIONS_DIR / SYSTEM_DEFINITION_DIR or clone sibling repos)."
-        )
+        msg = f"system_definition not found and no srp-simulations checkout given; {SYSTEM_DEFINITION_HINT}"
         if os.environ.get("CI", "").strip().lower() == "true":
             pytest.fail(msg)
         pytest.skip(msg)
@@ -140,10 +139,7 @@ def srp_simulations_dir() -> Path | None:
 def system_definition_dir() -> Path:
     path = find_system_definition_dir()
     if path is None:
-        msg = (
-            "system_definition repository not found "
-            "(set SYSTEM_DEFINITION_DIR or clone sibling repo)"
-        )
+        msg = f"system_definition not found; {SYSTEM_DEFINITION_HINT}"
         if os.environ.get("CI") == "true":
             pytest.fail(f"{msg} (CI=true forbids skipping contract checks)")
         pytest.skip(msg)

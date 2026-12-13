@@ -6,26 +6,16 @@ import struct
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from codegen.model import FLOAT_TYPES, INTEGER_RANGES, ManifestError, MethodSpec, check_value
+from codegen.definitions import BOOL, BYTE_ORDER, FLOAT_TYPES, INTEGER_RANGES, PRIMITIVE_FORMATS, VOID
+from codegen.model import ManifestError, MethodSpec, check_value
 
-VOID = "void"
-BYTE_ORDER = "<"
-FORMATS = {
-    "bool": "?",
-    "uint8": "B",
-    "uint16": "H",
-    "uint32": "I",
-    "uint64": "Q",
-    "int8": "b",
-    "int16": "h",
-    "int32": "i",
-    "int64": "q",
-    "float32": "f",
-    "float64": "d",
-}
+# bool is read as a byte so that decode can reject anything but 0 and 1.
+WIRE_BOOL_FORMAT = "B"
+FLOAT32 = "float32"
+WIRE_BOOLS = (0, 1)
+FLOAT32_DIGITS = range(1, 10)
 INTEGER_TEXT = re.compile(r"-?[0-9]+")
 FLOAT_TEXT = re.compile(r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
-MAX_INTEGER_TEXT_LENGTH = 32
 BOOL_TEXT = {"true": True, "false": False, "0": False, "1": True}
 
 
@@ -42,37 +32,65 @@ class Codec:
         self._structs = structs
 
     def encode(self, type_name: str, value: Any) -> bytes:
-        layout = self._layout(type_name)
+        layout = _layout(self._field_types(type_name))
         try:
             if type_name == VOID:
                 return b""
-            if type_name in FORMATS:
+            if type_name in PRIMITIVE_FORMATS:
                 return layout.pack(value)
             return layout.pack(*value)
         except (struct.error, OverflowError, TypeError) as error:
             raise CodecError(f"cannot encode {value!r} as {type_name}: {error}") from error
 
     def decode(self, type_name: str, payload: bytes) -> Any:
-        layout = self._layout(type_name)
-        try:
-            values = layout.unpack_from(payload)
-        except struct.error as error:
-            raise CodecError(f"{type_name} needs {layout.size} bytes, got {len(payload)}: {payload.hex()}") from error
+        field_types = self._field_types(type_name)
+        layout = _layout(field_types)
+        if len(payload) != layout.size:
+            raise CodecError(f"{type_name} needs {layout.size} bytes, got {len(payload)}: {payload.hex()}")
+        fields = zip(field_types, layout.unpack(payload), strict=True)
+        values = [_decoded(field_type, value, type_name, payload) for field_type, value in fields]
         if type_name == VOID:
             return None
-        if type_name in FORMATS:
+        if type_name in PRIMITIVE_FORMATS:
             return values[0]
-        return list(values)
+        return values
 
-    def _layout(self, type_name: str) -> struct.Struct:
+    def _field_types(self, type_name: str) -> tuple[str, ...]:
         if type_name == VOID:
-            return struct.Struct(BYTE_ORDER)
-        if type_name in FORMATS:
-            return struct.Struct(BYTE_ORDER + FORMATS[type_name])
+            return ()
+        if type_name in PRIMITIVE_FORMATS:
+            return (type_name,)
         fields = self._structs.get(type_name)
         if fields is None:
             raise CodecError(f"unknown type {type_name!r}")
-        return struct.Struct(BYTE_ORDER + "".join(FORMATS[field_type] for _, field_type in fields))
+        return tuple(field_type for _, field_type in fields)
+
+
+def _layout(field_types: tuple[str, ...]) -> struct.Struct:
+    formats = (WIRE_BOOL_FORMAT if field_type == BOOL else PRIMITIVE_FORMATS[field_type] for field_type in field_types)
+    return struct.Struct(BYTE_ORDER + "".join(formats))
+
+
+def _decoded(field_type: str, value: Any, type_name: str, payload: bytes) -> Any:
+    if field_type == BOOL:
+        if value not in WIRE_BOOLS:
+            raise CodecError(f"{type_name}: a bool byte must be 0 or 1, got {payload.hex()}")
+        return bool(value)
+    if field_type in FLOAT_TYPES and not math.isfinite(value):
+        return None
+    if field_type == FLOAT32:
+        return _shortest_float32(value)
+    return value
+
+
+def _shortest_float32(value: float) -> float:
+    layout = struct.Struct(BYTE_ORDER + PRIMITIVE_FORMATS[FLOAT32])
+    packed = layout.pack(value)
+    for digits in FLOAT32_DIGITS:
+        candidate = float(f"{value:.{digits}g}")
+        if layout.pack(candidate) == packed:
+            return candidate
+    return value
 
 
 def parse_argument(method: MethodSpec, body: object) -> Any:
@@ -90,7 +108,7 @@ def parse_argument(method: MethodSpec, body: object) -> Any:
 
 
 def _convert(type_name: str, raw: object, where: str) -> Any:
-    if type_name == "bool":
+    if type_name == BOOL:
         return _to_bool(raw, where)
     if type_name in INTEGER_RANGES:
         return _to_integer(type_name, raw, where)
@@ -110,25 +128,29 @@ def _to_bool(raw: object, where: str) -> bool:
 
 
 def _to_integer(type_name: str, raw: object, where: str) -> int:
-    number = int(raw) if isinstance(raw, str) and INTEGER_TEXT.fullmatch(raw) and len(raw) <= MAX_INTEGER_TEXT_LENGTH else raw
+    number = _integer_text(type_name, raw, where) if isinstance(raw, str) and INTEGER_TEXT.fullmatch(raw) else raw
     if isinstance(number, bool) or not isinstance(number, int):
         raise InputError(f"{where}: {raw!r} is not an integer")
     _check_range(type_name, number, where)
     return number
 
 
+def _integer_text(type_name: str, raw: str, where: str) -> int:
+    try:
+        return int(raw)
+    except ValueError as error:
+        raise InputError(f"{where}: a {len(raw)}-digit number is not a {type_name}") from error
+
+
 def _to_float(type_name: str, raw: object, where: str) -> float:
     number = float(raw) if isinstance(raw, str) and FLOAT_TEXT.fullmatch(raw) else raw
     if isinstance(number, bool) or not isinstance(number, int | float):
         raise InputError(f"{where}: {raw!r} is not a number")
-    value = float(number)
-    if not math.isfinite(value):
-        raise InputError(f"{where}: {raw!r} is not a finite number")
-    _check_range(type_name, value, where)
     try:
-        struct.pack(BYTE_ORDER + FORMATS[type_name], value)
+        value = float(number)
     except OverflowError as error:
         raise InputError(f"{where}: {raw!r} does not fit a {type_name}") from error
+    _check_range(type_name, value, where)
     return value
 
 

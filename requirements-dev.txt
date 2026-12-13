@@ -17,5 +17,5 @@ python-socketio[asyncio_client]>=5.11
 playwright>=1.48
 
 # Lint & type checking (make lint, make type-check)
-ruff>=0.6
-mypy>=1.11
+ruff==0.17.7
+mypy==2.4.1

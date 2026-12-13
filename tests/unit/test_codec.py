@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import math
 import struct
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from codegen.model import MethodSpec, load_manifest
 from codegen.overlay import Option
-from proxy.app.codec import Codec, InputError, parse_argument
+from proxy.app.codec import Codec, CodecError, InputError, parse_argument
+from tests.manifest_helpers import MANIFEST_PATH
 
-MANIFEST_PATH = Path(__file__).resolve().parents[2] / "generated" / "system.json"
+pytestmark = pytest.mark.unit
+
 SLUG = "setvalue"
 
 
@@ -31,6 +33,7 @@ def make_codec() -> Codec:
         ("int16", "-300", -300),
         ("int16", -300, -300),
         ("uint64", str(2**64 - 1), 2**64 - 1),
+        ("uint64", "0" * 40 + "1", 1),
         ("bool", True, True),
         ("bool", False, False),
         ("bool", 0, False),
@@ -45,7 +48,7 @@ def make_codec() -> Codec:
         ("float64", ".5", 0.5),
     ],
 )
-def test_should_accept_the_value_when_it_is_an_allowed_form_of_the_input_type(in_type: str, raw: Any, expected: Any) -> None:
+def test_should_accept_the_value_when_it_is_an_allowed_form_of_the_input_type(in_type: str, raw: Any, expected: Any):
     # given
     method = make_method(in_type)
 
@@ -56,7 +59,7 @@ def test_should_accept_the_value_when_it_is_an_allowed_form_of_the_input_type(in
     assert (value, type(value)) == (expected, type(expected))
 
 
-def test_should_return_none_when_a_void_method_gets_an_empty_body() -> None:
+def test_should_return_none_when_a_void_method_gets_an_empty_body():
     # given
     method = make_method("void", control="send")
     expected = None
@@ -68,7 +71,7 @@ def test_should_return_none_when_a_void_method_gets_an_empty_body() -> None:
     assert value == expected
 
 
-def test_should_accept_the_value_when_it_matches_a_button_option() -> None:
+def test_should_accept_the_value_when_it_matches_a_button_option():
     # given
     method = make_method("uint8", control="buttons", option_values=(1, 0))
     expected = 0
@@ -99,12 +102,15 @@ def test_should_accept_the_value_when_it_matches_a_button_option() -> None:
         ("bool", 1.0, 'setvalue: 1.0 is not a bool (use true, false, 0, 1, "true", "false", "0" or "1")'),
         ("float32", True, "setvalue: True is not a number"),
         ("float32", "nan", "setvalue: 'nan' is not a number"),
-        ("float32", "1e999", "setvalue: '1e999' is not a finite number"),
+        ("float32", "1e999", "setvalue: inf is not a finite number"),
         ("float32", 1e39, "setvalue: 1e+39 does not fit a float32"),
+        ("float32", 10**400, f"setvalue: {10**400!r} does not fit a float32"),
+        ("uint64", "9" * 33, f"setvalue: {'9' * 33} is not a uint64 (0 to {2**64 - 1})"),
+        ("uint64", "9" * 5000, "setvalue: a 5000-digit number is not a uint64"),
         ("float64", " 2 ", "setvalue: ' 2 ' is not a number"),
     ],
 )
-def test_should_reject_the_value_when_it_is_not_an_allowed_form_of_the_input_type(in_type: str, raw: Any, expected: str) -> None:
+def test_should_reject_the_value_when_it_is_not_an_allowed_form_of_the_input_type(in_type: str, raw: Any, expected: str):
     # given
     method = make_method(in_type)
 
@@ -127,7 +133,7 @@ def test_should_reject_the_value_when_it_is_not_an_allowed_form_of_the_input_typ
         ("void", "send", {"setvalue": 1}, "setvalue takes no input; send {}, got keys ['setvalue']"),
     ],
 )
-def test_should_reject_the_body_when_its_keys_do_not_fit_the_method(in_type: str, control: str, body: object, expected: str) -> None:
+def test_should_reject_the_body_when_its_keys_do_not_fit_the_method(in_type: str, control: str, body: object, expected: str):
     # given
     method = make_method(in_type, control=control)
 
@@ -139,7 +145,7 @@ def test_should_reject_the_body_when_its_keys_do_not_fit_the_method(in_type: str
     assert str(error.value) == expected
 
 
-def test_should_reject_the_value_when_it_is_not_a_button_option() -> None:
+def test_should_reject_the_value_when_it_is_not_a_button_option():
     # given
     method = make_method("uint8", control="buttons", option_values=(1, 0))
     expected = "setvalue: 7 is not one of the options [1, 0]"
@@ -163,12 +169,15 @@ def test_should_reject_the_value_when_it_is_not_a_button_option() -> None:
         ("int32", -70000, struct.pack("<i", -70000)),
         ("uint64", 2**64 - 1, b"\xff" * 8),
         ("float32", 1.5, b"\x00\x00\xc0\x3f"),
+        ("float32", 52.229675, struct.pack("<f", 52.2296756)),
+        ("float32", -7.276e-42, struct.pack("<I", 0x80001448)),
         ("float64", 2.25, struct.pack("<d", 2.25)),
         ("SysStatType", [12.5, 50.0, 0.25], struct.pack("<fff", 12.5, 50.0, 0.25)),
         ("RadioDataType", [1, 2, 3, 4, 5, 6, 7], struct.pack("<HHBBBBB", 1, 2, 3, 4, 5, 6, 7)),
+        ("GPSDataStructure", [52.229675, 21.012228, 110.5], struct.pack("<fff", 52.2296756, 21.0122287, 110.5)),
     ],
 )
-def test_should_encode_little_endian_and_decode_back_when_the_type_is_known(type_name: str, value: Any, payload: bytes) -> None:
+def test_should_encode_little_endian_and_decode_back_when_the_type_is_known(type_name: str, value: Any, payload: bytes):
     # given
     codec = make_codec()
     expected = (payload, value)
@@ -181,14 +190,43 @@ def test_should_encode_little_endian_and_decode_back_when_the_type_is_known(type
     assert (encoded, decoded) == expected
 
 
-def test_should_decode_sysstattype_as_three_float32_when_given_twelve_bytes() -> None:
+@pytest.mark.parametrize(
+    ("type_name", "payload", "expected"),
+    [
+        ("float32", struct.pack("<f", math.nan), None),
+        ("float64", struct.pack("<d", -math.inf), None),
+        ("GPSDataStructure", struct.pack("<fff", 1.5, math.inf, 2.5), [1.5, None, 2.5]),
+    ],
+)
+def test_should_decode_a_non_finite_float_as_none_when_the_ecu_sends_one(type_name: str, payload: bytes, expected: Any):
     # given
     codec = make_codec()
-    payload = bytes.fromhex("0000c03f000020410000a0c0")
-    expected = [1.5, 10.0, -5.0]
 
     # when
-    decoded = codec.decode("SysStatType", payload)
+    decoded = codec.decode(type_name, payload)
 
     # then
     assert decoded == expected
+
+
+@pytest.mark.parametrize(
+    ("type_name", "payload", "expected"),
+    [
+        ("bool", b"\x02", "bool: a bool byte must be 0 or 1, got 02"),
+        ("uint8", b"", "uint8 needs 1 bytes, got 0: "),
+        ("uint8", b"\x01\x02", "uint8 needs 1 bytes, got 2: 0102"),
+        ("void", b"\x01", "void needs 0 bytes, got 1: 01"),
+        ("GPSVTGDataStructure", bytes(7), "GPSVTGDataStructure needs 8 bytes, got 7: 00000000000000"),
+        ("NoSuchType", b"", "unknown type 'NoSuchType'"),
+    ],
+)
+def test_should_raise_codec_error_when_the_payload_does_not_match_the_type(type_name: str, payload: bytes, expected: str):
+    # given
+    codec = make_codec()
+
+    # when
+    with pytest.raises(CodecError) as error:
+        codec.decode(type_name, payload)
+
+    # then
+    assert str(error.value) == expected

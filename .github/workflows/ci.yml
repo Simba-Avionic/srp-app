@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
 
 # Fork PRs get neither SIMBA_REPO_TOKEN nor access to the private system_definition submodule
-# (or srp-simulations). For them python-unit checks out without submodules and skips the
-# generated-file check, and the jobs that need the definitions are skipped outright.
+# (or srp-simulations). python-unit is skipped for them, and the jobs that need the definitions
+# depend on python-unit, so they are skipped with it. lint, flutter and nginx-validate still run.
 
 permissions:
   contents: read
@@ -23,23 +23,14 @@ jobs:
   python-unit:
     name: Python unit & wire contracts
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 15
-    env:
-      HAS_DEFINITIONS: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
-      - name: Checkout srp-app with the system_definition submodule (not on fork PRs)
+      - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
-          submodules: ${{ env.HAS_DEFINITIONS }}
+          submodules: true
           token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
-
-      - name: Require system_definition on non-fork runs
-        if: env.HAS_DEFINITIONS == 'true'
-        run: |
-          if ! ls system_definition/someip/*/*.json > /dev/null 2>&1; then
-            echo "ERROR: system_definition/someip is missing on a non-fork run" >&2
-            exit 1
-          fi
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -56,7 +47,6 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Check generated files are up to date
-        if: env.HAS_DEFINITIONS == 'true'
         run: make generate-check
 
       - name: Run unit tests
@@ -93,8 +83,9 @@ jobs:
         run: make type-check
 
   python-someip-integration:
-    name: SOME/IP 17-service integration & safety
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: SOME/IP 17-service integration, safety & wire contract
+    needs:
+      - python-unit
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -149,6 +140,11 @@ jobs:
         run: |
           mkdir -p test-results
           pytest tests/integration -v --basetemp=test-results/integration-tmp
+
+      - name: Run the wire contract against the golden recordings
+        env:
+          CI: "true"
+        run: pytest tests/contract -m contract -v --basetemp=test-results/contract-tmp
 
       - name: Upload backend and simulator logs on failure
         if: failure()
@@ -253,8 +249,8 @@ jobs:
   web-e2e-playwright:
     name: Playwright Chromium full-stack E2E
     needs:
+      - python-unit
       - flutter-test-and-build
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:

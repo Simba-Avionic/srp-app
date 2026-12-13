@@ -136,21 +136,57 @@ void main() {
       expect(find.bySemanticsLabel('TankService levelEvent: 1.75 bar'), findsOneWidget);
     });
 
-    testWidgets('shows a struct event as field: value pairs in definition order', (tester) async {
+    testWidgets('should show struct fields raw in definition order when a struct event arrives', (tester) async {
+      // given
       final fakeService = FakeEventService();
       await tester.pumpWidget(eventWidget(
-        makeEvent(name: 'fixEvent', type: 'FixStructure', fields: ['latitude', 'longitude', 'satellites']),
+        makeEvent(name: 'fixEvent', fields: ['latitude', 'longitude', 'altitude', 'satellites']),
         fakeService,
       ));
+      const expected = 'latitude: 52.2296756, longitude: 21.0122287, altitude: -, satellites: 7';
 
-      fakeService.emitEvent('[52.1234, 21.5, 7]');
+      // when
+      fakeService.emitEvent('[52.2296756, 21.0122287, null, 7]');
       await tester.pump();
-      expect(shownValue(tester, 'fixEvent'), 'latitude: 52.12, longitude: 21.50, satellites: 7');
 
-      // Anything that is not a list of the right length is shown as received.
+      // then
+      expect(shownValue(tester, 'fixEvent'), expected);
+    });
+
+    testWidgets('should show the value as received when a struct event has the wrong number of fields', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(
+        makeEvent(name: 'fixEvent', fields: ['latitude', 'longitude', 'satellites']),
+        fakeService,
+      ));
+      const expected = '[1, 2]';
+
+      // when
       fakeService.emitEvent('[1, 2]');
       await tester.pump();
-      expect(shownValue(tester, 'fixEvent'), '[1, 2]');
+
+      // then
+      expect(shownValue(tester, 'fixEvent'), expected);
+    });
+
+    testWidgets('should average only samples after the outage when the connection drops and returns', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(makeEvent(smoothing: 3), fakeService));
+      fakeService.emitConnectionState(true);
+      fakeService.emitEvent('100');
+      await tester.pump();
+      const expected = '10';
+
+      // when
+      fakeService.emitConnectionState(false);
+      fakeService.emitConnectionState(true);
+      fakeService.emitEvent('10');
+      await tester.pump();
+
+      // then
+      expect(shownValue(tester, 'levelEvent'), expected);
     });
 
     testWidgets('disposes its event service on unmount and ignores late callbacks', (tester) async {

@@ -7,20 +7,38 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 from someipy import MessageType, MethodResult, ReturnCode
 
-from proxy.app.codec import Codec
+from proxy.app.codec import Codec, CodecError
 
 
 def method_result_response(method_result: MethodResult, codec: Codec, out_type: str) -> dict[str, Any] | JSONResponse:
+    if method_result.message_type == MessageType.ERROR:
+        logger.warning("ECU answered with an error message: {}", method_result.return_code)
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"error": "ECU answered with an error message", "return_code": method_result.return_code.name},
+        )
     if method_result.message_type != MessageType.RESPONSE:
-        logger.error("ECU returned message type {}", method_result.message_type)
-        return error_response(status.HTTP_500_INTERNAL_SERVER_ERROR, "Server error occurred")
+        message = f"ECU answered with message type {method_result.message_type.name}, expected RESPONSE"
+        logger.error(message)
+        return error_response(status.HTTP_500_INTERNAL_SERVER_ERROR, message)
     if method_result.return_code != ReturnCode.E_OK:
         logger.warning("Method call returned an error: {}", method_result.return_code)
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={"error": "Error in method call", "code": method_result.return_code.name},
         )
-    result = codec.decode(out_type, method_result.payload)
+    try:
+        result = codec.decode(out_type, method_result.payload)
+    except CodecError as error:
+        logger.error("ECU confirmed, but its reply does not decode: {}", error)
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={
+                "error": f"ECU confirmed, but its reply does not match {out_type}",
+                "sent": True,
+                "payload": method_result.payload.hex(),
+            },
+        )
     logger.info("Method result: {}", result)
     return {"result": result}
 

@@ -403,27 +403,70 @@ void main() {
     });
 
     testWidgets(
-      'tells the operator whether the command was not sent (503) or sent but not confirmed (504)',
+      'should tell the operator what happened to the command when the backend answers an error status',
       (tester) async {
-        var status = 503;
-        final client = MockClient((request) async {
-          return http.Response(json.encode({'error': 'x'}), status);
-        });
-
+        // given
+        final responses = [
+          http.Response(json.encode({'error': 'x'}), 503),
+          http.Response(json.encode({'error': 'x'}), 504),
+          http.Response(json.encode({'error': 'x', 'sent': true, 'payload': '02'}), 502),
+          http.Response(json.encode({'error': 'x', 'return_code': 1}), 502),
+          http.Response('Internal Server Error', 500),
+        ];
+        var call = 0;
+        final client = MockClient((request) async => responses[call++]);
         await tester.pumpWidget(methodWidget(makeButtonsMethod(), client));
         final resultFinder = find.byKey(const Key('result-TankService-SetLevel'));
         final button = find.byKey(const Key('btn-TankService-SetLevel-high'));
-        final shown = <String?>[];
+        const expected = [
+          'Not sent (ECU offline)',
+          'Sent, not confirmed',
+          'Sent, reply unreadable',
+          'Error',
+          'Error',
+        ];
 
-        for (final next in [503, 504, 500]) {
-          status = next;
+        // when
+        final shown = <String?>[];
+        for (var i = 0; i < responses.length; i++) {
           await tester.tap(button);
           await tester.pumpAndSettle();
           shown.add(tester.widget<Text>(resultFinder).data);
         }
 
-        expect(shown, ['Not sent (ECU offline)', 'Sent, not confirmed', 'Error']);
+        // then
+        expect(shown, expected);
       },
     );
+
+    testWidgets('should show Rejected (false) in red when the ECU answers false', (tester) async {
+      // given
+      final client = MockClient((request) async => http.Response(json.encode({'result': false}), 200));
+      await tester.pumpWidget(methodWidget(makeVoidMethod(), client));
+      final expected = ('Rejected (false)', Colors.red.shade700);
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-Reset-send')));
+      await tester.pumpAndSettle();
+
+      // then
+      final result = tester.widget<Text>(find.byKey(const Key('result-TankService-Reset')));
+      expect((result.data, result.style?.color), expected);
+    });
+
+    testWidgets('should name an empty value in the confirm dialog when the text input is blank', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeMethod(name: 'SetMode', confirm: true), echoClient(requests)));
+      await tester.enterText(find.byType(TextField), '  ');
+      const expected = 'Send an empty value to TankService SetMode?';
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect(find.text(expected), findsOneWidget);
+    });
   });
 }

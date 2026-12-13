@@ -22,6 +22,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tests.conftest import LiveSomeIpStack, start_live_someip_stack  # noqa: E402
 from tests.harness import find_system_definition_dir  # noqa: E402
+from tests.manifest_helpers import raw_payload_type, read_raw_definition  # noqa: E402
 
 _LOG = logging.getLogger(__name__)
 
@@ -86,8 +87,7 @@ FLOAT_FIELD_STEP = 1.25
 FLOAT_EVENT_STEP = 10.0
 
 INTROSPECT_SOCKETIO_SCRIPT = (
-    "import json, api.app as app; "
-    "print(json.dumps({ns: sorted(handlers) for ns, handlers in app.sio.handlers.items()}))"
+    "import json, api.app as app; print(json.dumps({ns: sorted(handlers) for ns, handlers in app.sio.handlers.items()}))"
 )
 SOCKETIO_LIFECYCLE_EVENTS = frozenset({"connect", "disconnect"})
 
@@ -135,24 +135,8 @@ def write_golden(recording: dict[str, Any]) -> list[Path]:
 
 
 def _load_system_definition(root: Path) -> dict[str, Any]:
-    someip_root = root / "someip" if (root / "someip").is_dir() else root
-    services: dict[str, Any] = {}
-    structs: dict[str, dict[str, str]] = {}
-    for path in sorted(someip_root.rglob("*.json")):
-        document = json.loads(path.read_text(encoding="utf-8"))
-        for name, fields in document.get("data_structure", {}).items():
-            structs[name] = {field: _short_type(type_name) for field, type_name in fields.items()}
-        services.update(document.get("someip", {}))
+    services, structs = read_raw_definition(root / "someip" if (root / "someip").is_dir() else root)
     return {"services": services, "structs": structs}
-
-
-def _short_type(type_name: str) -> str:
-    return type_name.rsplit(".", 1)[-1]
-
-
-def _payload_type(entry: dict[str, Any], direction: str) -> str:
-    payload = entry.get("data_structure", {}).get(direction)
-    return _short_type(payload["type"]) if payload else "void"
 
 
 def _build_scenario(definition: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -161,7 +145,7 @@ def _build_scenario(definition: dict[str, Any]) -> dict[str, list[dict[str, Any]
         entries = [
             {
                 "event": event_name,
-                "value": _event_value(_payload_type(event, "out"), definition["structs"], event_index),
+                "value": _event_value(raw_payload_type(event, "out"), definition["structs"], event_index),
                 "seconds_after_start": SCENARIO_START_S,
             }
             for event_index, (event_name, event) in enumerate(sorted(body.get("events", {}).items()))
@@ -171,11 +155,11 @@ def _build_scenario(definition: dict[str, Any]) -> dict[str, list[dict[str, Any]
     return scenario
 
 
-def _event_value(type_name: str, structs: dict[str, dict[str, str]], event_index: int) -> Any:
+def _event_value(type_name: str, structs: dict[str, tuple[tuple[str, str], ...]], event_index: int) -> Any:
     fields = structs.get(type_name)
     if fields is None:
         return _sample_value(type_name, event_index, 0)
-    return {field: _sample_value(field_type, event_index, field_index) for field_index, (field, field_type) in enumerate(fields.items())}
+    return {field: _sample_value(field_type, event_index, field_index) for field_index, (field, field_type) in enumerate(fields)}
 
 
 def _sample_value(type_name: str, event_index: int, field_index: int) -> Any:
@@ -250,8 +234,8 @@ def _sd_methods_by_path(definition: dict[str, Any]) -> dict[str, dict[str, str]]
             methods[path] = {
                 "service": service_name,
                 "method": method_name,
-                "in_type": _payload_type(entry, "in"),
-                "out_type": _payload_type(entry, "out"),
+                "in_type": raw_payload_type(entry, "in"),
+                "out_type": raw_payload_type(entry, "out"),
             }
     return methods
 

@@ -111,4 +111,4 @@ node_modules/
 *.secret
 
 
-desktop/data/csv/data.csv
+desktop/data/csv/*.csv

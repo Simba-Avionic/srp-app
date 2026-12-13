@@ -1,5 +1,3 @@
-"""Settings from env vars and config.json, method_result_response statuses, and test-harness invariants."""
-
 from __future__ import annotations
 
 import importlib
@@ -39,7 +37,7 @@ def make_method_result(message_type: MessageType, return_code: ReturnCode = Retu
     return SimpleNamespace(message_type=message_type, return_code=return_code, payload=payload)
 
 
-def make_response_body(response: JSONResponse) -> tuple[int, dict[str, str]]:
+def make_response_body(response: JSONResponse) -> tuple[int, dict[str, object]]:
     return response.status_code, json.loads(response.body)
 
 
@@ -58,9 +56,10 @@ def test_should_prefer_env_vars_when_they_are_set(monkeypatch: pytest.MonkeyPatc
 
     # when
     settings = importlib.reload(reload_settings)
+    loaded = (settings.INTERFACE_IP, settings.SD_PORT)
 
     # then
-    assert (settings.INTERFACE_IP, settings.SD_PORT) == expected
+    assert loaded == expected
 
 
 def test_should_fall_back_to_config_json_when_no_env_var_is_set(reload_settings: ModuleType):
@@ -70,9 +69,10 @@ def test_should_fall_back_to_config_json_when_no_env_var_is_set(reload_settings:
 
     # when
     settings = importlib.reload(reload_settings)
+    loaded = (settings.INTERFACE_IP, settings.SD_PORT, settings.MULTICAST_GROUP)
 
     # then
-    assert (settings.INTERFACE_IP, settings.SD_PORT, settings.MULTICAST_GROUP) == expected
+    assert loaded == expected
 
 
 def test_should_fail_at_startup_when_sd_port_is_not_a_number(monkeypatch: pytest.MonkeyPatch, reload_settings: ModuleType):
@@ -95,10 +95,10 @@ def test_should_fall_back_to_config_json_when_an_env_var_is_empty(monkeypatch: p
     expected = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["SD_PORT"]
 
     # when
-    settings = importlib.reload(reload_settings)
+    sd_port = importlib.reload(reload_settings).SD_PORT
 
     # then
-    assert settings.SD_PORT == expected
+    assert sd_port == expected
 
 
 def test_should_answer_the_decoded_value_when_the_ecu_replies_ok():
@@ -126,11 +126,35 @@ def test_should_answer_400_with_the_code_name_when_the_ecu_replies_with_an_error
     assert make_response_body(response) == expected
 
 
-@pytest.mark.parametrize("message_type", [MessageType.ERROR, MessageType.NOTIFICATION])
-def test_should_answer_500_when_the_ecu_reply_is_not_a_response(message_type: MessageType):
+@pytest.mark.parametrize(
+    ("message_type", "return_code", "payload", "expected"),
+    [
+        (MessageType.ERROR, ReturnCode.E_NOT_OK, b"", (502, {"error": "ECU answered with an error message", "return_code": "E_NOT_OK"})),
+        (
+            MessageType.NOTIFICATION,
+            ReturnCode.E_OK,
+            b"",
+            (500, {"error": "ECU answered with message type NOTIFICATION, expected RESPONSE"}),
+        ),
+        (
+            MessageType.RESPONSE,
+            ReturnCode.E_OK,
+            b"\x02",
+            (502, {"error": "ECU confirmed, but its reply does not match bool", "sent": True, "payload": "02"}),
+        ),
+        (
+            MessageType.RESPONSE,
+            ReturnCode.E_OK,
+            b"\x01\x00",
+            (502, {"error": "ECU confirmed, but its reply does not match bool", "sent": True, "payload": "0100"}),
+        ),
+    ],
+)
+def test_should_answer_an_upstream_error_when_the_ecu_reply_is_not_a_readable_response(
+    message_type: MessageType, return_code: ReturnCode, payload: bytes, expected: tuple[int, dict[str, object]]
+):
     # given
-    method_result = make_method_result(message_type, ReturnCode.E_NOT_OK)
-    expected = (500, {"error": "Server error occurred"})
+    method_result = make_method_result(message_type, return_code, payload)
 
     # when
     response = method_result_response(method_result, Codec({}), "bool")

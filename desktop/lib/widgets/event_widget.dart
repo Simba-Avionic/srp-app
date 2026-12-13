@@ -42,10 +42,7 @@ class _EventWidgetState extends State<EventWidget> {
     _eventService = widget.eventService ??
         EventWidget.serviceFactory?.call() ??
         EventService();
-    final smoothing = widget.event.smoothing;
-    if (smoothing != null) {
-      _movingAverage = MovingAverage(smoothing);
-    }
+    _resetMovingAverage();
     _eventService.initializeSocket(widget.serviceSlug, widget.event.slug);
     _eventService.onConnectionStateChanged((connected) {
       if (!mounted) {
@@ -55,6 +52,7 @@ class _EventWidgetState extends State<EventWidget> {
         _isConnected = connected;
         if (!connected) {
           _hasDisconnected = true;
+          _resetMovingAverage();
         }
       });
     });
@@ -67,6 +65,12 @@ class _EventWidgetState extends State<EventWidget> {
       });
     });
     _eventService.connect();
+  }
+
+  /// Samples from before an outage must not blend into the first values after it.
+  void _resetMovingAverage() {
+    final smoothing = widget.event.smoothing;
+    _movingAverage = smoothing == null ? null : MovingAverage(smoothing);
   }
 
   @override
@@ -92,6 +96,8 @@ class _EventWidgetState extends State<EventWidget> {
 
   /// The backend sends a struct as a list of field values in definition order,
   /// which reaches us as `[a, b, c]`. Anything else is shown as received.
+  /// Field values are shown raw: rounding would hide precision that matters,
+  /// such as GPS coordinates.
   static String _formatStruct(String msg, List<String> fields) {
     final trimmed = msg.trim();
     if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
@@ -103,8 +109,13 @@ class _EventWidgetState extends State<EventWidget> {
     }
     return [
       for (var i = 0; i < fields.length; i++)
-        '${fields[i]}: ${formatDisplayValue(values[i])}',
+        '${fields[i]}: ${_rawField(values[i])}',
     ].join(', ');
+  }
+
+  static String _rawField(String value) {
+    final trimmed = value.trim();
+    return trimmed == 'null' ? _noValue : trimmed;
   }
 
   String _withUnit(String value) {

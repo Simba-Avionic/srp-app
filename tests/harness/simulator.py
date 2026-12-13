@@ -82,9 +82,7 @@ def _tail_snippet(text: str, max_chars: int = _LOG_TAIL_LIMIT) -> str:
     return f"... [truncated {len(text) - max_chars} chars] ...\n{text[-max_chars:]}"
 
 
-def _match_log_chunk(
-    chunk: str, pattern: str | re.Pattern[str], *, regex: bool
-) -> str | None:
+def _match_log_chunk(chunk: str, pattern: str | re.Pattern[str], *, regex: bool) -> str | None:
     if isinstance(pattern, re.Pattern):
         match = pattern.search(chunk)
         return match.group(0) if match is not None else None
@@ -160,9 +158,7 @@ def find_system_definition_dir() -> Path | None:
 
 def _count_defined_services(system_def_dir: Path | None) -> int:
     if system_def_dir is None:
-        raise FileNotFoundError(
-            "Could not locate system_definition directory to determine expected SOME/IP services."
-        )
+        raise FileNotFoundError("Could not locate system_definition directory to determine expected SOME/IP services.")
     someip_dir = system_def_dir / "someip" if (system_def_dir / "someip").is_dir() else system_def_dir
     count = 0
     for json_path in sorted(someip_dir.rglob("*.json")):
@@ -219,7 +215,7 @@ class SrpSimulatorProcess:
                 raise FileNotFoundError(
                     "Could not locate schema-driven srp-simulations (app/boards.py) "
                     "nor system_definition for the built-in SOME/IP simulator. "
-                    "Set SRP_SIMULATIONS_DIR or SYSTEM_DEFINITION_DIR."
+                    "Run `git submodule update --init system_definition`, or set SRP_SIMULATIONS_DIR or SYSTEM_DEFINITION_DIR."
                 )
             self._system_def_dir: Path | None = sys_def
             self.sim_dir: Path | None = resolved_sim_dir
@@ -288,9 +284,7 @@ class SrpSimulatorProcess:
         poll_interval: float = 0.05,
     ) -> str:
         """Block until ``pattern`` matches the simulator log (at or after ``start_offset``)."""
-        compiled: str | re.Pattern[str] = (
-            re.compile(pattern) if (regex and isinstance(pattern, str)) else pattern
-        )
+        compiled: str | re.Pattern[str] = re.compile(pattern) if (regex and isinstance(pattern, str)) else pattern
         pat_desc = compiled.pattern if isinstance(compiled, re.Pattern) else compiled
         deadline = time.monotonic() + timeout
         while True:
@@ -332,9 +326,7 @@ class SrpSimulatorProcess:
         poll_interval: float = 0.05,
     ) -> str:
         """Async version of :meth:`wait_for_log`."""
-        compiled: str | re.Pattern[str] = (
-            re.compile(pattern) if (regex and isinstance(pattern, str)) else pattern
-        )
+        compiled: str | re.Pattern[str] = re.compile(pattern) if (regex and isinstance(pattern, str)) else pattern
         pat_desc = compiled.pattern if isinstance(compiled, re.Pattern) else compiled
         deadline = time.monotonic() + timeout
         while True:
@@ -404,11 +396,7 @@ class SrpSimulatorProcess:
         if "SD on" not in logs:
             return False
         if self.services:
-            return all(
-                re.search(rf"(?<!\w){re.escape(svc)}\s+\(id\s+\d+\)\s+offered at\s+", logs)
-                is not None
-                for svc in self.services
-            )
+            return all(re.search(rf"(?<!\w){re.escape(svc)}\s+\(id\s+\d+\)\s+offered at\s+", logs) is not None for svc in self.services)
         return len(_OFFERED_LINE_RE.findall(logs)) >= expected_offers
 
     def _resolve_sim_system_definition_dir(self) -> Path | None:
@@ -431,11 +419,7 @@ class SrpSimulatorProcess:
         else:
             self.work_dir.mkdir(parents=True, exist_ok=True)
 
-        expected_offers = (
-            len(self.services)
-            if self.services
-            else _count_defined_services(self._resolve_sim_system_definition_dir())
-        )
+        expected_offers = len(self.services) if self.services else _count_defined_services(self._resolve_sim_system_definition_dir())
 
         self.scenario_path.write_text(json.dumps(self.scenario, indent=2), encoding="utf-8")
 
@@ -443,11 +427,7 @@ class SrpSimulatorProcess:
         env["PYTHONUNBUFFERED"] = "1"
         existing_pythonpath = env.get("PYTHONPATH", "")
         py_root = str(REPO_ROOT) if self._use_builtin else str(self.sim_dir)
-        env["PYTHONPATH"] = (
-            f"{py_root}{os.pathsep}{existing_pythonpath}"
-            if existing_pythonpath
-            else py_root
-        )
+        env["PYTHONPATH"] = f"{py_root}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else py_root
 
         log_fh = open(self.log_path, "wb")
         try:
