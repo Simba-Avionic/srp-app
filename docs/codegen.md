@@ -230,7 +230,10 @@ Nothing about nginx is generated.
   submodule to upstream master, runs `make generate`, runs the unit tests, and keeps one PR from
   `bot/regenerate` with the bump and the output in a single commit. It pushes only when the content
   differs from `bot/regenerate`, with `--force-with-lease`, and leaves the branch alone if its tip
-  has a commit the bot did not both author and commit (an amended bot commit counts as a person's).
+  has a commit the bot did not both author and commit (an amended bot commit counts as a person's),
+  unless that tip is the head of a merged PR: a squash or rebase merge leaves a person's commits on
+  the branch but not in the default branch, and nothing on it can be lost then. With a person's
+  commits and no open PR, the run fails, so the branch cannot stall without anyone noticing.
   The PR is always a draft: a definition change usually needs re-recorded contract goldens and new
   e2e telemetry expectations, and its description lists those steps. When generation or the unit
   tests fail, the description also shows the error, and the run fails. It uses the built-in
