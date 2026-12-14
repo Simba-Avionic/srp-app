@@ -153,14 +153,13 @@ Known defects and safety gaps are encoded as strict `@pytest.mark.xfail` tests (
 
 | Area | Defect | Test | Items |
 |------|--------|------|------:|
-| Security | Actuation endpoints accept unauthenticated requests | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_actuation_endpoints_should_require_auth` | 7 |
+| Security | Actuation endpoints accept unauthenticated requests | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_actuation_endpoints_should_require_auth` | 9 |
 | Security | `POST /save/reset` deletes the CSV without authentication | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_unauthenticated_destructive_save_reset_should_require_auth` | 1 |
 | Security | CORS combines `allow_origins=['*']` with `allow_credentials=True` | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_cors_should_reject_evil_origin_for_cross_origin_actuation` | 1 |
 | Pyrotechnic safety | A bare `{}` POST fires the parachute and primer commands; the confirm dialog exists only in the UI, the backend has no interlock | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_pyrotechnic_endpoints_should_require_auth_or_interlock` | 3 |
 | Telemetry freshness | The last value of an ECU that went away is served as if live | `tests/integration/test_safety_and_failure_modes.py::TestEcuDisconnectStaleTelemetry::test_disconnected_ecu_should_detect_stale_telemetry` | 1 |
-| Configuration | An empty environment variable (`SD_PORT=""`) crashes `proxy/app/settings.py` instead of falling back to `config.json` | `tests/unit/test_settings_and_responses.py::test_should_fall_back_to_config_json_when_an_env_var_is_empty` | 1 |
 
-Fixed by the generated rewrite, and now ordinary tests: fail-fast 503 for an offline ECU, strict input validation (422), bool and payload-length checks in the codec, `SysStatType` as 3 × float32, the FcRadioService GSE methods and events, the ServoService event names, EnvAppFc board temperature scaling, a CSV column for every event, and no duplicate CSV header after a restart.
+Fixed by the generated rewrite, and now ordinary tests: fail-fast 503 for an offline ECU, strict input validation (422), bool and payload-length checks in the codec, `SysStatType` as 3 × float32, the FcRadioService GSE methods and events, the ServoService event names, EnvAppFc board temperature scaling, a CSV column for every event, no duplicate CSV header after a restart, and an empty environment variable (`SD_PORT=""`) falling back to `config.json` instead of crashing `proxy/app/settings.py`.
 
 ---
 
