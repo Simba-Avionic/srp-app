@@ -25,6 +25,8 @@ SERVICE_FIND_TIMEOUT_S = 2.5
 CLIENT_NOT_STARTED = "client_not_started"
 # someipy has no exception class for this; call_method raises it before building or sending the message.
 SOMEIPY_NOT_FOUND = "not found yet"
+# SOME/IP SD sends StopOfferService as an OfferService entry with TTL 0.
+STOP_OFFER_TTL = 0
 
 
 class EcuOfflineError(RuntimeError):
@@ -43,6 +45,7 @@ class ServiceClient:
         self._start_error: Exception | None = None
         self._undecodable: set[str] = set()
         self._send_lock = asyncio.Lock()
+        self._offer_stopped = False
 
     def value(self, event_slug: str) -> Any:
         return self._values[event_slug]
@@ -75,7 +78,7 @@ class ServiceClient:
         # (e.g. ABORT) must not fire when the ECU comes back minutes afterwards.
         try:
             async with asyncio.timeout(SERVICE_FIND_TIMEOUT_S), self._send_lock:
-                while not self._instance or not self._instance.service_found():
+                while not self._instance or self._offer_stopped or not self._instance.service_found():
                     self._raise_if_not_started()
                     await asyncio.sleep(FIND_POLL_INTERVAL_S)
                 # The lock hands over in arrival order. call_method sends before its first await, and this task's
@@ -108,7 +111,7 @@ class ServiceClient:
         if self.spec.eventgroup_id is not None:
             self._instance.register_callback(self._on_event)
             self._instance.subscribe_eventgroup(self.spec.eventgroup_id)
-        service_discovery.attach(self._instance)
+        service_discovery.attach(_StopOfferAware(self._instance, self))
         logger.info(
             "{} (0x{:04x}, major version {}): SOME/IP client on {}:{}",
             self.spec.name,
@@ -121,6 +124,15 @@ class ServiceClient:
     async def _shutdown(self) -> None:
         if self._instance:
             await self._instance.close()
+
+    def _on_offer(self, offered_service: Any) -> bool:
+        if offered_service.service_id != self.spec.id:
+            return True
+        self._offer_stopped = offered_service.ttl == STOP_OFFER_TTL
+        if self._offer_stopped:
+            logger.warning("{} (0x{:04x}): ECU stopped offering the service", self.spec.name, self.spec.id)
+            self._instance.handle_stop_offer_service(offered_service)
+        return not self._offer_stopped
 
     def _on_event(self, message: SomeIpMessage) -> None:
         event = self._events_by_id.get(message.header.method_id)
@@ -142,3 +154,18 @@ def _scaled(event: EventSpec, value: Any) -> Any:
     if event.divisor is None or value is None:
         return value
     return value / event.divisor
+
+
+class _StopOfferAware:
+    # The pinned someipy hands a StopOffer to handle_offer_service as an ordinary offer, so the service stays
+    # "found" until the last offer's TTL runs out and the client subscribes again. Catch it here instead.
+    def __init__(self, instance: Any, client: ServiceClient):
+        self._instance = instance
+        self._client = client
+
+    def handle_offer_service(self, offered_service: Any) -> None:
+        if self._client._on_offer(offered_service):
+            self._instance.handle_offer_service(offered_service)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._instance, name)

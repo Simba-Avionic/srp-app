@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import replace
+from ipaddress import IPv4Address
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from loguru import logger
+from someipy import TransportLayerProtocol
+from someipy._internal.someip_sd_builder import build_offer_service_sd_header, build_stop_offer_service_sd_header
+from someipy._internal.someip_sd_header import SdService
+from someipy._internal.utils import DatagramAdapter
+from someipy.service_discovery import ServiceDiscoveryProtocol
 
 from codegen.model import EventSpec, MethodSpec, ServiceSpec
 from proxy.app import service_client
@@ -31,6 +39,10 @@ SERVICE = ServiceSpec(
 OPEN = 1
 CLOSE = 0
 SHORT_TIMEOUT_S = 0.2
+LOOPBACK = "127.0.0.1"
+SD_MULTICAST_GROUP = "224.224.224.245"
+OFFER_TTL_S = 30
+MAX_DATAGRAM_BYTES = 2048
 
 
 class FakeInstance:
@@ -82,6 +94,22 @@ async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[Servic
     yield client, instance
     task.cancel()
     await task
+
+
+@pytest.fixture
+def udp_sockets() -> Iterator[Callable[[], socket.socket]]:
+    opened: list[socket.socket] = []
+
+    def make_udp_socket() -> socket.socket:
+        udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp_socket.bind((LOOPBACK, 0))
+        udp_socket.setblocking(False)
+        opened.append(udp_socket)
+        return udp_socket
+
+    yield make_udp_socket
+    for udp_socket in opened:
+        udp_socket.close()
 
 
 @pytest.fixture
@@ -192,3 +220,45 @@ async def test_should_log_a_decode_error_once_when_an_event_stays_undecodable(
 
     # then
     assert error_logs == expected
+
+
+async def test_should_send_nothing_when_the_ecu_sends_a_stop_offer(
+    monkeypatch: pytest.MonkeyPatch, udp_sockets: Callable[[], socket.socket]
+):
+    # given
+    monkeypatch.setattr(service_client, "INTERFACE_IP", LOOPBACK)
+    monkeypatch.setattr(service_client, "SERVICE_FIND_TIMEOUT_S", SHORT_TIMEOUT_S)
+    loop = asyncio.get_running_loop()
+    ecu = udp_sockets()
+    sd_port = udp_sockets().getsockname()[1]
+    service_discovery = ServiceDiscoveryProtocol(SD_MULTICAST_GROUP, LOOPBACK, sd_port)
+    sd_transport, _ = await loop.create_datagram_endpoint(lambda: DatagramAdapter(target=None), sock=udp_sockets())
+    service_discovery.unicast_transport = sd_transport
+    client = ServiceClient(replace(SERVICE, client_port=0), Codec({}))
+    running_client = asyncio.create_task(client.run(service_discovery))
+    while not service_discovery.attached_observers:
+        await asyncio.sleep(0)
+    offer = SdService(
+        SERVICE.id, 1, SERVICE.major_version, 0, OFFER_TTL_S, (IPv4Address(LOOPBACK), ecu.getsockname()[1]), TransportLayerProtocol.UDP
+    )
+    service_discovery.datagram_received(build_offer_service_sd_header([offer], 1, True).to_buffer(), (LOOPBACK, sd_port))
+    service_discovery.datagram_received(build_stop_offer_service_sd_header([offer], 2, True).to_buffer(), (LOOPBACK, sd_port))
+    expected = ("ServoService (0x0203): ECU not found within 0.2s, command not sent", False)
+
+    # when
+    with pytest.raises(EcuOfflineError) as error:
+        await client.call(METHOD, OPEN)
+    running_client.cancel()
+    await running_client
+    sd_transport.close()
+
+    # then
+    assert (str(error.value), received_anything(ecu)) == expected
+
+
+def received_anything(udp_socket: socket.socket) -> bool:
+    try:
+        udp_socket.recv(MAX_DATAGRAM_BYTES)
+    except BlockingIOError:
+        return False
+    return True
