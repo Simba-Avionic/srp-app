@@ -136,6 +136,11 @@ def make_buttons_overlay(method: str, *options: tuple[str, Any]) -> dict[str, An
             id="unknown-control",
         ),
         pytest.param(
+            make_method_overlay("SetValve", {"control": ["buttons"]}),
+            "services.Valves.methods.SetValve.control must be one of buttons, send, text, got ['buttons']",
+            id="list-control",
+        ),
+        pytest.param(
             make_buttons_overlay("SetValve", ("OPEN", "1")),
             "services.Valves.methods.SetValve.options[0].value must be a number or boolean, got '1'",
             id="string-option-value",

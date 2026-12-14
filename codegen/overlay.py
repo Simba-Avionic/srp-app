@@ -94,7 +94,7 @@ def _service(body: Any, where: str, dotted: str) -> ServiceOverlay:
 def _method(entry: Any, where: str, dotted: str) -> MethodOverlay:
     entry = _object_with_keys(entry, METHOD_KEYS, where, dotted)
     control = entry.get("control")
-    if control is not None and control not in CONTROLS:
+    if control is not None and (not isinstance(control, str) or control not in CONTROLS):
         raise DefinitionError(f"{where}: {dotted}.control must be one of {', '.join(sorted(CONTROLS))}, got {control!r}")
     options = entry.get("options", [])
     if not isinstance(options, list):
