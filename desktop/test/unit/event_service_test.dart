@@ -90,6 +90,25 @@ class _FakeSocket implements sio.Socket {
 
 void main() {
   group('EventService', () {
+    test('reports offline when the backend cannot be reached at page load',
+        () {
+      late _FakeSocket fakeSocket;
+      final states = <bool>[];
+      final service = EventService(
+        socketFactory: (uri, opts) {
+          fakeSocket = _FakeSocket();
+          return fakeSocket;
+        },
+      );
+      service.onConnectionStateChanged(states.add);
+      service.initializeSocket('envapp', 'newtempevent_1');
+
+      fakeSocket.trigger('connect_error', 'Connection refused');
+
+      expect(states, [false]);
+      service.dispose();
+    });
+
     test(
         'configures websocket + disableAutoConnect + forceNew and registers listeners before connect',
         () {

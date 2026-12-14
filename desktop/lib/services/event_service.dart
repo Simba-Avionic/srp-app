@@ -94,9 +94,14 @@ class EventService {
     });
 
     socket.onConnectError((err) {
+      if (_disposed) {
+        return;
+      }
       if (kDebugMode) {
         debugPrint('Connection error: $err');
       }
+      // A backend that is down at page load never connects, so no disconnect would ever mark it offline.
+      _connectionCallback?.call(false);
     });
 
     socket.onError((err) {
