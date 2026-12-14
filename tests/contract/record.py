@@ -12,6 +12,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from unittest.mock import patch
 
 import httpx
 import socketio
@@ -93,27 +94,27 @@ SOCKETIO_LIFECYCLE_EVENTS = frozenset({"connect", "disconnect"})
 
 
 def record_all() -> dict[str, Any]:
-    os.environ[BUILTIN_SIMULATOR_ENV] = "1"
-    system_definition_dir = find_system_definition_dir()
-    if system_definition_dir is None:
-        raise FileNotFoundError("system_definition not found; set SYSTEM_DEFINITION_DIR")
-    definition = _load_system_definition(system_definition_dir)
-    scenario = _build_scenario(definition)
-    handlers = _introspect_socketio_handlers()
+    with patch.dict(os.environ, {BUILTIN_SIMULATOR_ENV: "1"}):
+        system_definition_dir = find_system_definition_dir()
+        if system_definition_dir is None:
+            raise FileNotFoundError("system_definition not found; set SYSTEM_DEFINITION_DIR")
+        definition = _load_system_definition(system_definition_dir)
+        scenario = _build_scenario(definition)
+        handlers = _introspect_socketio_handlers()
 
-    recording: dict[str, Any] = {}
-    with _stack(scenario=scenario) as (stack, work_dir):
-        recording["rest"] = asyncio.run(_record_rest(stack, definition))
-        recording["socketio"] = asyncio.run(_record_socketio(stack, definition, handlers, scenario))
-        recording["save"] = asyncio.run(_record_save(stack))
-        recording = _normalise(recording, work_dir)
+        recording: dict[str, Any] = {}
+        with _stack(scenario=scenario) as (stack, work_dir):
+            recording["rest"] = asyncio.run(_record_rest(stack, definition))
+            recording["socketio"] = asyncio.run(_record_socketio(stack, definition, handlers, scenario))
+            recording["save"] = asyncio.run(_record_save(stack))
+            recording = _normalise(recording, work_dir)
 
-    rpc_routes = [entry["path"] for entry in recording["rest"]["calls"] if entry["kind"] == "valid"]
-    offline_services = [OFFLINE_ONLY_SERVICE]
-    with _stack(scenario={}, services=offline_services) as (stack, work_dir):
-        offline = asyncio.run(_record_offline(stack, definition, rpc_routes))
-        recording["offline"] = _normalise(offline, work_dir)
-    return recording
+        rpc_routes = [entry["path"] for entry in recording["rest"]["calls"] if entry["kind"] == "valid"]
+        offline_services = [OFFLINE_ONLY_SERVICE]
+        with _stack(scenario={}, services=offline_services) as (stack, work_dir):
+            offline = asyncio.run(_record_offline(stack, definition, rpc_routes))
+            recording["offline"] = _normalise(offline, work_dir)
+        return recording
 
 
 def render(area_recording: Any) -> str:

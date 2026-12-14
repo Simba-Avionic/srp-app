@@ -217,7 +217,7 @@ def _event(event: Event, overlay: EventOverlay, dotted: str) -> EventSpec:
             raise ManifestError(f"{dotted}.{key}: needs a numeric event, got {event.type}")
     if overlay.divisor is not None and event.type in FLOAT_TYPES:
         raise ManifestError(f"{dotted}.divisor: a {event.type} is already in engineering units")
-    if overlay.divisor is not None and not all(math.isfinite(bound / overlay.divisor) for bound in INTEGER_RANGES[event.type]):
+    if overlay.divisor is not None and not _divisor_fits_float(overlay.divisor, event.type):
         raise ManifestError(f"{dotted}.divisor: scaling {event.type} by {overlay.divisor!r} does not fit a finite float")
     return EventSpec(
         name=event.name,
@@ -228,6 +228,13 @@ def _event(event: Event, overlay: EventOverlay, dotted: str) -> EventSpec:
         unit=overlay.unit,
         smoothing=overlay.smoothing,
     )
+
+
+def _divisor_fits_float(divisor: int | float, event_type: str) -> bool:
+    try:
+        return all(math.isfinite(bound / float(divisor)) for bound in INTEGER_RANGES[event_type])
+    except OverflowError:
+        return False
 
 
 def _service_from_json(service: dict[str, Any]) -> ServiceSpec:

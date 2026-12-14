@@ -212,11 +212,12 @@ def test_should_raise_a_manifest_error_naming_the_file_when_the_manifest_has_the
     assert raised == expected
 
 
-def test_should_refuse_event_divisor_when_scaling_integer_extremes_overflows_float(tmp_path: Path):
+@pytest.mark.parametrize("divisor", [pytest.param(1e-300, id="tiny-float"), pytest.param(10**400, id="huge-integer")])
+def test_should_refuse_event_divisor_when_scaling_integer_extremes_overflows_float(tmp_path: Path, divisor: int | float):
     # given
     files = {"a.json": {"someip": {"S": make_service(600, events={"count": make_event(0x8001, "uint64")})}}}
-    overlay = {"services": {"S": {"events": {"count": {"divisor": 1e-300}}}}}
-    expected = f"{tmp_path / OVERLAY_NAME}: services.S.events.count.divisor: scaling uint64 by 1e-300 does not fit a finite float"
+    overlay = {"services": {"S": {"events": {"count": {"divisor": divisor}}}}}
+    expected = f"{tmp_path / OVERLAY_NAME}: services.S.events.count.divisor: scaling uint64 by {divisor!r} does not fit a finite float"
 
     # when
     with pytest.raises(ManifestError) as error:
