@@ -210,8 +210,11 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
 
 ## nginx
 
-Static files of the web build are served first; every other path goes to the backend
-(`try_files $uri $uri/ @backend`), except `/admin`, a Flutter route that gets `index.html`. The reserved slugs above stop a service from being shadowed.
+A GET or HEAD gets a static file of the web build, or else `index.html`, so a reload or a typed link
+on any app path (`/admin`, `/admin/`, a typo) gets the app. Every other method goes to the backend,
+since every generated route is a POST, and so does `/save/`, the recorder's fixed routes, which
+include GETs. FastAPI's `/docs` and `/openapi.json` are therefore not served on the UI port.
+The reserved slugs above stop a service from being shadowed.
 Nothing about nginx is generated.
 
 ## CI

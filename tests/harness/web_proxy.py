@@ -17,8 +17,9 @@ logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_STATIC_DIR = REPO_ROOT / "desktop" / "build" / "web"
-# Mirrors `location = /admin` in desktop/nginx/nginx.conf.template.
-FLUTTER_ADMIN_ROUTE = "/admin"
+# Mirrors `location /save/` in desktop/nginx/nginx.conf.template: the only backend routes that take a GET.
+BACKEND_GET_PREFIX = "/save/"
+PAGE_METHODS = ("GET", "HEAD")
 
 _HOP_BY_HOP_HEADERS = frozenset(
     {
@@ -101,7 +102,8 @@ class SrpWebProxyServer:
     """Async/threaded aiohttp reverse proxy matching the production nginx web container.
 
     Supports:
-    - ``try_files $uri $uri/ @backend``: a static file of the web build wins, every other path goes to the backend
+    - GET and HEAD outside ``/save/``: ``try_files $uri $uri/ /index.html``, so every app path gets the app
+    - every other method, and ``/save/``: the backend
     - ``/socket.io/`` HTTP long-polling AND bidirectional WebSocket upgrades
     - ``/config.json`` returning ``{"adminPassword": "<configured_password>"}``
     - Static file serving from ``desktop/build/web`` (``index.html`` for a directory)
@@ -328,8 +330,6 @@ class SrpWebProxyServer:
 
     def _static_file(self, request: web.Request) -> Path | None:
         """Mirror nginx ``try_files $uri $uri/``: the file itself, or a directory's index.html."""
-        if request.method not in ("GET", "HEAD"):
-            return None
         static_root = self.static_dir
         candidate = (static_root / request.path.lstrip("/")).resolve()
         if not candidate.is_relative_to(static_root):
@@ -354,14 +354,8 @@ class SrpWebProxyServer:
                 return await self._proxy_websocket(request)
             return await self._proxy_http(request)
 
-        if path == FLUTTER_ADMIN_ROUTE:
-            return web.FileResponse(self.static_dir / "index.html")
-
-        static_file = self._static_file(request)
-        if static_file is not None:
-            return web.FileResponse(static_file)
-        if is_ws_upgrade:
-            return await self._proxy_websocket(request)
+        if request.method in PAGE_METHODS and not path.startswith(BACKEND_GET_PREFIX):
+            return web.FileResponse(self._static_file(request) or self.static_dir / "index.html")
         return await self._proxy_http(request)
 
     async def astart(self) -> SrpWebProxyServer:

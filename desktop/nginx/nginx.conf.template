@@ -36,14 +36,20 @@ server {
         proxy_read_timeout 86400;
     }
 
-    # Flutter routes by path; a reload on /admin must get the app, not the backend.
-    location = /admin {
-        try_files /index.html =404;
+    # The routes built from the system definition are all POST, so a page load or reload on any app path
+    # (/admin, /admin/, a typo) gets the app, and only other methods go to the backend. 418 is only a hand-off.
+    location / {
+        error_page 418 = @backend;
+        if ($request_method !~ ^(GET|HEAD)$) {
+            return 418;
+        }
+        try_files $uri $uri/ /index.html;
     }
 
-    # Static files of the web build win; every other path is an API route built from the system definition.
-    location / {
-        try_files $uri $uri/ @backend;
+    # The CSV recorder's fixed routes, which include GETs.
+    location /save/ {
+        error_page 418 = @backend;
+        return 418;
     }
 
     location @backend {

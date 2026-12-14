@@ -171,11 +171,16 @@ def test_backend_serves_exactly_the_manifest_routes_and_namespaces(
 
 
 def test_nginx_template_socketio_and_static_first_fallback_to_backend() -> None:
-    """Static files win, every other path goes to @backend, and /socket.io/ is a WebSocket proxy."""
+    """Page loads get a static file or the app, other methods and /save/ go to @backend, and /socket.io/ is a WebSocket proxy."""
     template = NGINX_TEMPLATE_PATH.read_text(encoding="utf-8")
 
     root_block = _extract_location_block(template, "location / {")
-    assert root_block.split() == ["try_files", "$uri", "$uri/", "@backend;"]
+    assert "error_page 418 = @backend;" in root_block
+    assert "if ($request_method !~ ^(GET|HEAD)$)" in root_block
+    assert "try_files $uri $uri/ /index.html;" in root_block
+
+    save_block = _extract_location_block(template, "location /save/")
+    assert save_block.split() == ["error_page", "418", "=", "@backend;", "return", "418;"]
 
     backend_block = _extract_location_block(template, "location @backend")
     assert "proxy_pass http://proxy_backend;" in backend_block
