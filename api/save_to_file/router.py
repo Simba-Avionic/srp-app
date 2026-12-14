@@ -1,12 +1,14 @@
 import asyncio
 import csv
+import io
+import json
 import os
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import Response, StreamingResponse
 from loguru import logger
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +20,7 @@ CSV_LINE_END = b"\r\n"
 SAMPLE_INTERVAL_S = 0.1
 LOG_EVERY_ROWS = 100
 STOP_TIMEOUT_S = 5.0
+DOWNLOAD_CHUNK_BYTES = 64 * 1024
 
 csv_dir = Path(os.environ.get("SRP_CSV_DATA_DIR") or PROJECT_ROOT / "desktop" / "data" / "csv")
 csv_path = csv_dir / CSV_FILE_NAME
@@ -62,9 +65,20 @@ def _collect_row() -> list[str]:
 async def write_row_to_csv(row: list[str]) -> None:
     try:
         async with csv_lock:
-            await asyncio.to_thread(_append_row, row)
+            await _run_to_completion(_append_row, row)
     except Exception as error:
         logger.exception("Error writing to CSV file '{}': {}", csv_path, error)
+        raise
+
+
+async def _run_to_completion(function: Callable[..., None], *args: object) -> None:
+    # A thread cannot be cancelled. If the task is, keep csv_lock until the file write really ends,
+    # or a reset or a new recording would race a write that is still going.
+    write = asyncio.ensure_future(asyncio.to_thread(function, *args))
+    try:
+        await asyncio.shield(write)
+    except asyncio.CancelledError:
+        await write
         raise
 
 
@@ -82,7 +96,7 @@ async def save_to_csv(data_generator):
     try:
         logger.info("Starting to save data to CSV file: {}", csv_path)
         async with csv_lock:
-            await asyncio.to_thread(_start_file)
+            await _run_to_completion(_start_file)
 
         async for row in data_generator:
             if not collect_data_flag:
@@ -169,7 +183,8 @@ async def stop_collecting():
         collect_data_flag = False
         if save_task and not save_task.done():
             try:
-                # wait_for cancels the task on timeout and waits for it to end, so no writer outlives the stop.
+                # wait_for cancels the task on timeout and waits for it to end, and the task finishes its
+                # in-flight write before it ends, so no writer outlives the stop.
                 await asyncio.wait_for(save_task, timeout=STOP_TIMEOUT_S)
             except TimeoutError:
                 logger.warning("Timeout waiting for save task to finish")
@@ -193,28 +208,62 @@ async def reset_csv_file():
 
 
 @save_router.get("/data")
-async def get_csv_data():
+async def get_csv_data() -> Response:
+    # Only the snapshot needs the lock; parsing and encoding a long recording happen off the event loop
+    # and outside the lock, so commands, Socket.IO and the recorder keep running meanwhile.
     async with csv_lock:
-        return {"rows": await asyncio.to_thread(_read_rows)}
+        snapshot = await asyncio.to_thread(_open_snapshot)
+    body = await asyncio.to_thread(_rows_json, snapshot)
+    return Response(content=body, media_type="application/json")
 
 
-def _read_rows() -> list[list[str]]:
-    if not csv_path.exists():
-        return []
-    with csv_path.open(encoding="utf-8") as file:
-        return list(csv.reader(file))
+def _open_snapshot() -> tuple[io.BufferedReader, int] | None:
+    try:
+        file = csv_path.open("rb")
+    except FileNotFoundError:
+        return None
+    return file, os.fstat(file.fileno()).st_size
+
+
+def _rows_json(snapshot: tuple[io.BufferedReader, int] | None) -> bytes:
+    encoded_rows: list[str] = []
+    if snapshot is not None:
+        file, size = snapshot
+        with file:
+            text = file.read(size).decode("utf-8")
+        # One row per step, not one big C call, so this thread gives the event loop the GIL between rows.
+        for row in csv.reader(io.StringIO(text, newline="")):
+            encoded_rows.append(json.dumps(row))
+    return ('{"rows":[' + ",".join(encoded_rows) + "]}").encode("utf-8")
 
 
 @save_router.get("/download")
-async def download_csv():
-    if not csv_path.exists():
+async def download_csv() -> StreamingResponse:
+    # Serve exactly the bytes present now: the recorder keeps appending, and a body longer than the
+    # declared Content-Length makes the server drop the connection mid-download.
+    async with csv_lock:
+        snapshot = await asyncio.to_thread(_open_snapshot)
+    if snapshot is None:
         raise HTTPException(status_code=404, detail="CSV file not found")
-
-    return FileResponse(
-        csv_path,
+    file, size = snapshot
+    return StreamingResponse(
+        _stream_prefix(file, size),
         media_type="text/csv",
-        filename=CSV_FILE_NAME,
+        headers={"Content-Length": str(size), "Content-Disposition": f'attachment; filename="{CSV_FILE_NAME}"'},
     )
+
+
+async def _stream_prefix(file: io.BufferedReader, size: int) -> AsyncIterator[bytes]:
+    try:
+        remaining = size
+        while remaining > 0:
+            chunk = await asyncio.to_thread(file.read, min(DOWNLOAD_CHUNK_BYTES, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+    finally:
+        file.close()
 
 
 @save_router.get("/status")

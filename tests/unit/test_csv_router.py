@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import threading
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
@@ -18,6 +21,8 @@ ROW_TEXT = b"2026-01-01 00:00:00.000000,3\r\n"
 RECORDING_S = 0.25
 OLD_ROW_TEXT = b"2025-12-31 23:59:59.000000,1\r\n"
 NOT_UTF8_TEXT = b"\xff\xfe\x00garbage\r\n"
+GATE_TIMEOUT_S = 2.0
+STALL_S = 0.4
 
 
 class WriterCount:
@@ -101,3 +106,77 @@ async def test_should_keep_one_writer_when_recording_restarts_while_a_stop_is_st
 
     # then
     assert writers.most == expected
+
+
+async def test_should_let_the_recorder_write_while_the_csv_is_being_read_when_the_preview_is_requested(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # given
+    make_csv_dir(monkeypatch, tmp_path, HEADER_TEXT + OLD_ROW_TEXT)
+    written = threading.Event()
+    real_reader = router.csv.reader
+
+    def reader_that_waits_for_a_write(*args: object, **kwargs: object):
+        written.wait(timeout=GATE_TIMEOUT_S)
+        return real_reader(*args, **kwargs)
+
+    monkeypatch.setattr(router.csv, "reader", reader_that_waits_for_a_write)
+    expected = ({"rows": [HEADER, ["2025-12-31 23:59:59.000000", "1"]]}, True)
+
+    # when
+    reading = asyncio.create_task(router.get_csv_data())
+    await asyncio.sleep(0.05)
+    await asyncio.wait_for(router.write_row_to_csv(ROW), timeout=GATE_TIMEOUT_S / 2)
+    written.set()
+    response = await reading
+    written_before_read_ended = (tmp_path / "data.csv").read_bytes().endswith(ROW_TEXT)
+
+    # then
+    assert (json.loads(response.body), written_before_read_ended) == expected
+
+
+async def test_should_send_exactly_the_declared_bytes_when_rows_are_appended_during_a_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # given
+    make_csv_dir(monkeypatch, tmp_path, HEADER_TEXT + OLD_ROW_TEXT)
+    expected_body = HEADER_TEXT + OLD_ROW_TEXT
+    expected = (str(len(expected_body)), expected_body)
+
+    # when
+    response = await router.download_csv()
+    await router.write_row_to_csv(ROW)
+    body = b"".join([chunk async for chunk in response.body_iterator])
+
+    # then
+    assert (response.headers["content-length"], body) == expected
+
+
+async def test_should_finish_the_write_in_flight_before_stop_returns_when_a_write_outlasts_the_stop_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # given
+    make_csv_dir(monkeypatch, tmp_path, None)
+    monkeypatch.setattr(router, "collect_data_flag", False)
+    monkeypatch.setattr(router, "STOP_TIMEOUT_S", STALL_S / 4)
+    stalling = threading.Event()
+    real_append_row = router._append_row
+
+    def append_row_that_stalls(row: list[str]) -> None:
+        if row != HEADER:
+            stalling.set()
+            time.sleep(STALL_S)
+        real_append_row(row)
+
+    monkeypatch.setattr(router, "_append_row", append_row_that_stalls)
+    await router.start_collecting()
+    await asyncio.to_thread(stalling.wait, GATE_TIMEOUT_S)
+    expected = False
+
+    # when
+    await router.stop_collecting()
+    await router.reset_csv_file()
+    await asyncio.sleep(STALL_S)
+
+    # then
+    assert (tmp_path / "data.csv").exists() == expected
