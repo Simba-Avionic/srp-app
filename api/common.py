@@ -8,6 +8,7 @@ from loguru import logger
 from someipy import MessageType, MethodResult, ReturnCode
 
 from proxy.app.codec import Codec, CodecError
+from proxy.app.service_client import EcuOfflineError
 
 
 def method_result_response(method_result: MethodResult, codec: Codec, out_type: str, where: str) -> dict[str, Any] | JSONResponse:
@@ -47,12 +48,12 @@ def error_response(status_code: int, message: str) -> JSONResponse:
     return JSONResponse(status_code=status_code, content={"error": message})
 
 
-def ecu_offline_response(error: Exception) -> JSONResponse:
+def ecu_offline_response(error: EcuOfflineError) -> JSONResponse:
     logger.warning("{}", error)
-    return JSONResponse(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        content={"error": str(error), "sent": False},
-    )
+    content: dict[str, Any] = {"error": str(error), "sent": False}
+    if error.reason is not None:
+        content["reason"] = error.reason
+    return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=content)
 
 
 def no_reply_response(error: Exception, where: str) -> JSONResponse:

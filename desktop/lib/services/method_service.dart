@@ -13,12 +13,20 @@ class MethodRequestException implements Exception {
   /// The SOME/IP return code of an ECU error message (502 without `sent`).
   final String? returnCode;
 
+  /// Optional machine-readable reason from the backend (e.g. `client_not_started`).
+  final String? reason;
+
   const MethodRequestException(
     this.statusCode, {
     this.sent = false,
     this.error,
     this.returnCode,
+    this.reason,
   });
+
+  /// 503 with `reason == 'client_not_started'`: the local SOME/IP client failed to start.
+  bool get clientNotStarted =>
+      statusCode == 503 && reason == 'client_not_started';
 
   /// 503: the backend could not find the ECU and did not send the command.
   bool get notSent => statusCode == 503;
@@ -111,11 +119,13 @@ class MethodService {
     final error = decoded['error'];
     final code = decoded['code'];
     final returnCode = decoded['return_code'];
+    final reason = decoded['reason'];
     return MethodRequestException(
       response.statusCode,
       sent: decoded['sent'] == true,
       error: error == null ? null : (code == null ? '$error' : '$error ($code)'),
       returnCode: returnCode?.toString(),
+      reason: reason is String ? reason : null,
     );
   }
 }

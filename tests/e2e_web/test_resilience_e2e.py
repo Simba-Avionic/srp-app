@@ -106,10 +106,10 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
     """Strictly verify ZERO WebSocket leaks across canceled login and 3 full login/logout cycles.
 
     Because ``AppShell`` and ``AdminLoginPage`` use ``pushNamedAndRemoveUntil(..., (_) => false)``,
-    every transition MUST close all 26 WebSockets of the previous ``AppShell`` cleanly:
-    - On ``AdminLoginPage``: 0 open WebSockets (all 26 Spectator sockets closed).
-    - On ``AppShell`` (Spectator or Admin): exactly 26 open WebSockets (bounded to a single
-      active ``AppShell``, <= 26, zero unbounded growth across repeated cycles).
+    every transition MUST close all ``TOTAL_UI_EVENTS`` WebSockets of the previous ``AppShell`` cleanly:
+    - On ``AdminLoginPage``: 0 open WebSockets (all Spectator sockets closed).
+    - On ``AppShell`` (Spectator or Admin): exactly ``TOTAL_UI_EVENTS`` open WebSockets (bounded to a single
+      active ``AppShell``, <= ``TOTAL_UI_EVENTS``, zero unbounded growth across repeated cycles).
     """
     open_sockets: set[WebSocket] = set()
     total_opened = 0
@@ -131,7 +131,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
 
     page.on("websocket", _on_websocket)
 
-    # 1. Initial load in Spectator mode -> exactly TOTAL_UI_EVENTS (26) open WebSockets
+    # 1. Initial load in Spectator mode -> exactly TOTAL_UI_EVENTS open WebSockets
     page.goto(f"{e2e_stack.base_url}/", wait_until="domcontentloaded")
     wait_for_flutter_ready(page)
     expect_event_value(page, "EngineService", "CurrentMode", "2", timeout=20_000)
@@ -144,7 +144,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
     )
     assert len(open_sockets) == TOTAL_UI_EVENTS
 
-    # 2. Canceled login path: Spectator -> /admin (0 sockets) -> Wróć do podglądu (26 sockets)
+    # 2. Canceled login path: Spectator -> /admin (0 sockets) -> Wróć do podglądu (TOTAL_UI_EVENTS sockets)
     closed_before_cancel_nav = total_closed
     semantic_button(page, "Zaloguj jako Admin").click()
     expect(page.get_by_role("heading", name="SRP-APP — logowanie admina", exact=True)).to_be_visible(timeout=15_000)
@@ -173,7 +173,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
 
     # 3. Perform 3 full Spectator -> /admin -> Login -> Admin -> Logout -> Spectator cycles
     for cycle in range(1, 4):
-        # 3a. Spectator -> /admin login page: ALL 26 Spectator sockets MUST close -> 0 open
+        # 3a. Spectator -> /admin login page: ALL Spectator sockets MUST close -> 0 open
         closed_before_to_login = total_closed
         semantic_button(page, "Zaloguj jako Admin").click()
         expect(page.get_by_role("heading", name="SRP-APP — logowanie admina", exact=True)).to_be_visible(timeout=15_000)
@@ -189,7 +189,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
             f"Cycle {cycle}: expected all {TOTAL_UI_EVENTS} Spectator WebSockets to close on navigating to /admin, got {closed_on_to_login}"
         )
 
-        # 3b. Login -> Admin AppShell: bounded to single active AppShell (== 26, <= 26)
+        # 3b. Login -> Admin AppShell: bounded to single active AppShell (== TOTAL_UI_EVENTS)
         enter_password_and_submit(page, e2e_stack.admin_password)
         expect(page.get_by_role("heading", name="SRP-APP (Admin)", exact=True)).to_be_visible(timeout=15_000)
         expect_event_value(page, "EngineService", "CurrentMode", "2", timeout=15_000)
@@ -204,7 +204,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
             f"Cycle {cycle}: expected {TOTAL_UI_EVENTS} open WebSockets in Admin mode, got {len(open_sockets)}"
         )
 
-        # 3c. Admin -> Logout -> Spectator: ALL 26 Admin sockets close, new Spectator has 26
+        # 3c. Admin -> Logout -> Spectator: ALL Admin sockets close, new Spectator has TOTAL_UI_EVENTS
         closed_before_logout = total_closed
         semantic_button(page, "Wyloguj z trybu Admin").click()
         expect(page.get_by_role("heading", name="SRP-APP (Podgląd)", exact=True)).to_be_visible(timeout=15_000)
@@ -305,12 +305,34 @@ def test_api_500_failure_shows_error_and_recovers_without_crash(
     "status, body, expected",
     [
         pytest.param(
+            503,
+            '{"error": "EngineService (0x0206): ECU not found within 2.5s, command not sent", "sent": false}',
+            "Not sent (ECU offline)",
+            id="ecu-offline-503",
+        ),
+        pytest.param(
+            503,
+            (
+                '{"error": "EngineService (0x0206): SOME/IP client did not start '
+                'on 127.0.0.1:10323: Address already in use", "sent": false, '
+                '"reason": "client_not_started"}'
+            ),
+            "Not sent (SOME/IP client failed to start)",
+            id="client-not-started-503",
+        ),
+        pytest.param(
+            504,
+            '{"error": "Command sent, but the ECU did not confirm it", "sent": true}',
+            "Sent, not confirmed",
+            id="not-confirmed-504",
+        ),
+        pytest.param(
             502,
             '{"error": "ECU confirmed, but its reply does not match bool", "sent": true, "payload": "02"}',
             "Sent, reply unreadable",
-            id="unreadable-reply",
+            id="unreadable-reply-502",
         ),
-        pytest.param(200, '{"result": false}', "Rejected (false)", id="false-result"),
+        pytest.param(200, '{"result": false}', "Rejected (false)", id="false-result-200"),
     ],
 )
 def test_should_show_the_outcome_when_the_backend_answers(

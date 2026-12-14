@@ -13,6 +13,7 @@ import csv
 import io
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -36,6 +37,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REPO_DATA_CSV = REPO_ROOT / "desktop" / "data" / "csv" / "data.csv"
 
 EXPECTED_CSV_COLUMNS: tuple[str, ...] = tuple(manifest_helpers.csv_columns())
+
+ROTATED_CSV_NAME = re.compile(r"data_\d{8}_\d{6}_\d{6}\.csv")
 
 CSV_TEST_SCENARIO: dict[str, list[dict[str, Any]]] = {
     "EngineService": [
@@ -631,3 +634,45 @@ async def test_server_restart_with_existing_csv_does_not_duplicate_header(
 
     header_rows = [i for i, row in enumerate(all_rows) if row and row[0] == "timestamp"]
     assert header_rows == [0], f"Duplicate CSV header appended on restart at row indices {header_rows}"
+
+
+async def test_should_rotate_the_old_file_and_start_a_new_one_when_the_existing_header_differs(
+    tmp_path: Path,
+    sim_factory: Callable[..., SrpSimulatorProcess],
+    backend_factory: Callable[..., SrpBackendProcess],
+) -> None:
+    # given
+    csv_dir = tmp_path / "rotated_csv"
+    csv_dir.mkdir()
+    csv_path = csv_dir / "data.csv"
+    old_content = "timestamp,old_sensor_a,old_sensor_b\r\n2026-01-01 00:00:00.000000,11,22\r\n"
+    csv_path.write_text(old_content, encoding="utf-8", newline="")
+    sim_factory(scenario=CSV_TEST_SCENARIO, loop=True)
+    backend = backend_factory(csv_dir=csv_dir, log_dir=tmp_path / "rotated_backend_logs")
+    await _wait_for_live_telemetry(backend.base_url)
+    expected = {
+        "rotated file names match": [True],
+        "rotated content": [old_content],
+        "new header": list(EXPECTED_CSV_COLUMNS),
+        "header rows in new file": [0],
+        "engineservice_currentmode in last row": "2",
+    }
+
+    # when
+    async with httpx.AsyncClient(base_url=backend.base_url, timeout=15.0) as client:
+        await client.post("/save/start")
+        await _wait_for_row_count(client, min_rows=3)
+        await client.post("/save/stop")
+    rotated = sorted(path for path in csv_dir.iterdir() if path.name != csv_path.name)
+    with csv_path.open("r", encoding="utf-8", newline="") as csv_file:
+        new_rows = list(csv.reader(csv_file))
+    observed = {
+        "rotated file names match": [ROTATED_CSV_NAME.fullmatch(path.name) is not None for path in rotated],
+        "rotated content": [path.read_bytes().decode("utf-8") for path in rotated],
+        "new header": new_rows[0],
+        "header rows in new file": [index for index, row in enumerate(new_rows) if row and row[0] == "timestamp"],
+        "engineservice_currentmode in last row": new_rows[-1][new_rows[0].index("engineservice_currentmode")],
+    }
+
+    # then
+    assert observed == expected

@@ -26,4 +26,8 @@ class MovingAverage {
     }
     return _values.reduce((a, b) => a + b) / _values.length;
   }
+
+  void reset() {
+    _values.clear();
+  }
 }

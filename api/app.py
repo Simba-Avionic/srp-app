@@ -32,12 +32,13 @@ SOMEIPY_LOGGERS = ("someipy", "someipy.client_service_instance", "someipy.servic
 QUIET_LOGGERS = ("socketio", "engineio")
 SERVER_HOST = "0.0.0.0"
 SERVER_PORT = 5000
+DEFAULT_LOG_LEVEL = "INFO"
 
 
 class _LoguruHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         with suppress(Exception):
-            logger.bind(logger_name=record.name).log(record.levelname, record.getMessage())
+            logger.opt(exception=record.exc_info).bind(logger_name=record.name).log(record.levelname, record.getMessage())
 
 
 def _configure_logging() -> None:
@@ -47,7 +48,7 @@ def _configure_logging() -> None:
         str(LOGS_DIR.resolve() / LOG_FILE_PATTERN),
         rotation=LOG_ROTATION,
         compression=LOG_COMPRESSION,
-        level=os.environ.get("LOG_LEVEL", "INFO"),
+        level=os.environ.get("LOG_LEVEL") or DEFAULT_LOG_LEVEL,
         enqueue=True,
         backtrace=True,
         diagnose=False,

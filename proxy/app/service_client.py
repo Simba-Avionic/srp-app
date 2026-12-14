@@ -22,10 +22,15 @@ INSTANCE_ID = 1
 SUBSCRIPTION_TTL_S = 5
 FIND_POLL_INTERVAL_S = 0.1
 SERVICE_FIND_TIMEOUT_S = 2.5
+CLIENT_NOT_STARTED = "client_not_started"
+# someipy has no exception class for this; call_method raises it before building or sending the message.
+SOMEIPY_NOT_FOUND = "not found yet"
 
 
 class EcuOfflineError(RuntimeError):
-    pass
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
 
 
 class ServiceClient:
@@ -45,7 +50,13 @@ class ServiceClient:
     async def call(self, method: MethodSpec, value: Any) -> MethodResult:
         payload = self.codec.encode(method.in_type, value)
         reply = await self._send(method.id, payload)
-        return await reply
+        try:
+            return await reply
+        except RuntimeError as error:
+            # The ECU can stop offering the service between the check in _send and the call task's first step.
+            if SOMEIPY_NOT_FOUND not in str(error):
+                raise
+            raise EcuOfflineError(f"{self.spec.name} (0x{self.spec.id:04x}): ECU went offline, command not sent") from error
 
     async def run(self, service_discovery: Any) -> None:
         try:
@@ -78,7 +89,8 @@ class ServiceClient:
     def _raise_if_not_started(self) -> None:
         if self._start_error is not None:
             raise EcuOfflineError(
-                f"{self.spec.name}: SOME/IP client did not start on {INTERFACE_IP}:{self.spec.client_port}: {self._start_error}"
+                f"{self.spec.name}: SOME/IP client did not start on {INTERFACE_IP}:{self.spec.client_port}: {self._start_error}",
+                CLIENT_NOT_STARTED,
             )
 
     async def _start(self, service_discovery: Any) -> None:

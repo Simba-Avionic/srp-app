@@ -43,7 +43,9 @@ METHOD_DIRECTIONS = frozenset({"in", "out"})
 EVENT_DIRECTIONS = frozenset({"out"})
 PAYLOAD_KEYS = frozenset({"type"})
 LITTLE_ENDIAN = "little"
+MAX_JSON_DEPTH = 32
 JSON_TOO_DEEP = "the JSON nests too deeply"
+JSON_DEPTH_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|([{}[\]])', re.DOTALL)
 NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 # Paths the web build serves or the backend owns; a service slug equal to one would be shadowed.
 # Names with a dot (index.html, socket.io, ...) are already ruled out by NAME_PATTERN.
@@ -107,10 +109,25 @@ def csv_column(service_name: str, event_name: str) -> str:
 
 
 def parse_json(text: str) -> Any:
+    _check_json_depth(text)
     try:
         return json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_reject_constant, parse_float=_finite_float)
     except RecursionError as error:
         raise ValueError(JSON_TOO_DEEP) from error
+
+
+def _check_json_depth(text: str) -> None:
+    depth = 0
+    for match in JSON_DEPTH_TOKEN.finditer(text):
+        bracket = match.group(1)
+        if bracket is None:
+            continue
+        if bracket in ("{", "["):
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise ValueError(JSON_TOO_DEEP)
+        else:
+            depth = max(0, depth - 1)
 
 
 def load_definitions(root: Path, known_defects: Iterable[str] = ()) -> Definitions:

@@ -85,6 +85,21 @@ def make_buttons_overlay(method: str, *options: tuple[str, Any]) -> dict[str, An
             id="options-without-buttons",
         ),
         pytest.param(
+            make_method_overlay("SetValve", {"control": "text", "options": []}),
+            "services.Valves.methods.SetValve: options are required for control buttons and allowed only there",
+            id="empty-options-on-text",
+        ),
+        pytest.param(
+            make_method_overlay("Reset", {"control": "send", "options": []}),
+            "services.Valves.methods.Reset: options are required for control buttons and allowed only there",
+            id="empty-options-on-send",
+        ),
+        pytest.param(
+            make_method_overlay("SetValve", {"options": []}),
+            "services.Valves.methods.SetValve: options are required for control buttons and allowed only there",
+            id="empty-options-on-default-control",
+        ),
+        pytest.param(
             make_event_overlay("newTemp", {"smoothing": 1}),
             "services.Valves.events.newTemp.smoothing must be an integer from 2 to 10000, got 1",
             id="smoothing-too-small",
@@ -269,6 +284,16 @@ def test_should_name_the_file_and_path_when_the_overlay_is_malformed(tmp_path: P
             make_buttons_overlay("SetLevel", ("ON", True)),
             "services.Valves.methods.SetLevel.options[0].value: True is not a float32",
             id="bool-option-on-float",
+        ),
+        pytest.param(
+            make_buttons_overlay("SetLevel", ("HUGE", 10**39)),
+            f"services.Valves.methods.SetLevel.options[0].value: {10**39!r} does not fit a float32",
+            id="float32-huge-int-option",
+        ),
+        pytest.param(
+            make_buttons_overlay("SetLevel", ("GIANT", 10**309)),
+            f"services.Valves.methods.SetLevel.options[0].value: {10**309!r} does not fit a float32",
+            id="float32-giant-int-option",
         ),
     ],
 )

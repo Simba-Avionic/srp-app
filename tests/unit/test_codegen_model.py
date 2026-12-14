@@ -185,3 +185,42 @@ def test_should_name_the_overlay_when_a_known_definition_defect_is_gone(tmp_path
 
     # then
     assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param([], id="root-list"),
+        pytest.param({"system_definition_commit": "c", "structs": [], "services": []}, id="structs-list"),
+        pytest.param({"system_definition_commit": "c", "structs": None, "services": []}, id="structs-null"),
+        pytest.param({"system_definition_commit": "c", "structs": {}, "services": [[]]}, id="service-entry-list"),
+        pytest.param({"system_definition_commit": "c", "structs": {}, "services": [{"methods": [[]], "events": []}]}, id="method-list"),
+    ],
+)
+def test_should_raise_a_manifest_error_naming_the_file_when_the_manifest_has_the_wrong_shape(tmp_path: Path, document: Any):
+    # given
+    path = tmp_path / "system.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    expected = (ManifestError, f"{path}: not a valid manifest")
+
+    # when
+    with pytest.raises(ValueError) as error:
+        load_manifest(path)
+    raised = (type(error.value), str(error.value).split(" (", 1)[0])
+
+    # then
+    assert raised == expected
+
+
+def test_should_refuse_event_divisor_when_scaling_integer_extremes_overflows_float(tmp_path: Path):
+    # given
+    files = {"a.json": {"someip": {"S": make_service(600, events={"count": make_event(0x8001, "uint64")})}}}
+    overlay = {"services": {"S": {"events": {"count": {"divisor": 1e-300}}}}}
+    expected = f"{tmp_path / OVERLAY_NAME}: services.S.events.count.divisor: scaling uint64 by 1e-300 does not fit a finite float"
+
+    # when
+    with pytest.raises(ManifestError) as error:
+        make_manifest(tmp_path, files, overlay)
+
+    # then
+    assert str(error.value) == expected

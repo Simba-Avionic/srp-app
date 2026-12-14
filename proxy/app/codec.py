@@ -4,6 +4,7 @@ import math
 import re
 import struct
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from typing import Any
 
 from codegen.definitions import BOOL, BYTE_ORDER, FLOAT_TYPES, INTEGER_RANGES, PRIMITIVE_FORMATS, VOID
@@ -86,8 +87,10 @@ def _shortest_float32(value: float) -> float:
     packed = layout.pack(value)
     for digits in FLOAT32_DIGITS:
         candidate = float(f"{value:.{digits}g}")
-        if layout.pack(candidate) == packed:
-            return candidate
+        # Near the float32 maximum a short decimal can round up past it, and pack refuses it.
+        with suppress(OverflowError):
+            if layout.pack(candidate) == packed:
+                return candidate
     return value
 
 

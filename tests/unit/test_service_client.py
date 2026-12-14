@@ -36,6 +36,7 @@ SHORT_TIMEOUT_S = 0.2
 class FakeInstance:
     def __init__(self) -> None:
         self.found = False
+        self.offer_stopped = False
         self.sent: list[bytes] = []
         self.on_event: Callable[[Any], None] | None = None
 
@@ -43,6 +44,8 @@ class FakeInstance:
         return self.found
 
     async def call_method(self, method_id: int, payload: bytes) -> None:
+        if self.offer_stopped:
+            raise RuntimeError(f"Method 0x{method_id:04x} called, but service 0x0203 with instance 0x0001 not found yet.")
         self.sent.append(payload)
 
     def register_callback(self, callback: Callable[[Any], None]) -> None:
@@ -145,14 +148,34 @@ async def test_should_refuse_the_command_at_once_when_the_client_did_not_start(m
     monkeypatch.setattr(service_client, "construct_client_service_instance", construct)
     client = ServiceClient(SERVICE, Codec({}))
     await client.run(FakeServiceDiscovery())
-    expected = f"ServoService: SOME/IP client did not start on {INTERFACE_IP}:{SERVICE.client_port}: address already in use"
+    expected = (
+        f"ServoService: SOME/IP client did not start on {INTERFACE_IP}:{SERVICE.client_port}: address already in use",
+        "client_not_started",
+    )
 
     # when
     with pytest.raises(EcuOfflineError) as error:
         await client.call(METHOD, OPEN)
 
     # then
-    assert str(error.value) == expected
+    assert (str(error.value), error.value.reason) == expected
+
+
+async def test_should_report_the_command_as_not_sent_when_the_ecu_stops_offering_just_before_the_send(
+    running: tuple[ServiceClient, FakeInstance],
+):
+    # given
+    client, instance = running
+    instance.found = True
+    instance.offer_stopped = True
+    expected = ("ServoService (0x0203): ECU went offline, command not sent", None, [])
+
+    # when
+    with pytest.raises(EcuOfflineError) as error:
+        await client.call(METHOD, OPEN)
+
+    # then
+    assert (str(error.value), error.value.reason, instance.sent) == expected
 
 
 async def test_should_log_a_decode_error_once_when_an_event_stays_undecodable(

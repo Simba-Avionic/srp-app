@@ -10,9 +10,10 @@ import pytest
 from fastapi.responses import JSONResponse
 from someipy import MessageType, ReturnCode
 
-from api.common import method_result_response
+from api.common import ecu_offline_response, method_result_response
 from proxy.app import settings as app_settings
 from proxy.app.codec import Codec
+from proxy.app.service_client import EcuOfflineError
 from tests.harness import simulator as simulator_harness
 
 pytestmark = pytest.mark.unit
@@ -158,6 +159,26 @@ def test_should_answer_an_upstream_error_when_the_ecu_reply_is_not_a_readable_re
 
     # when
     response = method_result_response(method_result, Codec({}), "bool", WHERE)
+
+    # then
+    assert make_response_body(response) == expected
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        (None, (503, {"error": "ServoService: offline", "sent": False})),
+        ("client_not_started", (503, {"error": "ServoService: offline", "sent": False, "reason": "client_not_started"})),
+    ],
+)
+def test_should_answer_503_not_sent_with_the_reason_when_the_command_could_not_be_sent(
+    reason: str | None, expected: tuple[int, dict[str, object]]
+):
+    # given
+    error = EcuOfflineError("ServoService: offline", reason)
+
+    # when
+    response = ecu_offline_response(error)
 
     # then
     assert make_response_body(response) == expected

@@ -53,7 +53,7 @@ test-results/
 
 # Środowiska wirtualne Python
 venv/
-.venv/
+.venv
 env/
 ENV/
 build/

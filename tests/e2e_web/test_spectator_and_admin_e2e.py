@@ -72,7 +72,7 @@ def test_spectator_mode_renders_all_services_without_actuation_controls(
     e2e_stack: FullE2EStack,
     page: Page,
 ) -> None:
-    """Opening '/' renders Spectator mode with all 8 service cards and zero actuation/CSV controls."""
+    """Opening '/' renders Spectator mode with all manifest service cards and zero actuation/CSV controls."""
     page.goto(f"{e2e_stack.base_url}/", wait_until="domcontentloaded")
     wait_for_flutter_ready(page)
 
@@ -145,7 +145,7 @@ def test_admin_login_wrong_password_then_runtime_config_password_reload_and_logo
         timeout=10_000
     )
 
-    # 5. Click Logout -> returns to Spectator mode with all 8 cards and zero admin controls
+    # 5. Click Logout -> returns to Spectator mode with all manifest service cards and zero admin controls
     logout_btn = semantic_button(page, "Wyloguj z trybu Admin")
     expect(logout_btn).to_be_visible(timeout=10_000)
     logout_btn.click()

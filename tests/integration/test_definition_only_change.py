@@ -41,6 +41,24 @@ TELEMETRY_TIMEOUT_S = 15.0
 POLL_INTERVAL_S = 0.2
 ECU_LOG_TIMEOUT_S = 5.0
 GENERATED_DART = Path("desktop/lib/generated/system.g.dart")
+GENERATED_MANIFEST = Path("generated/system.json")
+
+METHODS_ONLY_SERVICE = "MethodsOnlyService"
+METHODS_ONLY_SERVICE_ID = 0x0FA1
+STRUCT_PROOF_SERVICE = "StructProofService"
+STRUCT_PROOF_SERVICE_ID = 0x0FA2
+STRUCT_PROOF_TYPE = "ProofTelemetryStruct"
+STRUCT_PROOF_METHOD = "ReadSnapshot"
+STRUCT_PROOF_EVENT = "snapshotEvent"
+STRUCT_PROOF_FIELDS = ("signed_delta", "counter", "ratio", "healthy")
+STRUCT_EVENT_INPUT: dict[str, Any] = {
+    "signed_delta": -42,
+    "counter": 51234,
+    "ratio": 12.375,
+    "healthy": True,
+}
+STRUCT_EVENT_EXPECTED: list[Any] = [-42, 51234, 12.375, True]
+STRUCT_METHOD_EXPECTED: list[Any] = [0, 0, 0.0, False]
 
 
 def make_proof_service_definition() -> dict[str, Any]:
@@ -69,8 +87,80 @@ def make_proof_service_definition() -> dict[str, Any]:
     }
 
 
-def make_regenerated_copy(repo_root: Path, system_definition_dir: Path, work_dir: Path) -> tuple[Path, Path]:
-    """Return (app_root, definition_root) of a regenerated copy whose definition also declares the new service."""
+def make_methods_only_service_definition() -> dict[str, Any]:
+    return {
+        "include": [],
+        "package": "srp.apps",
+        "someip": {
+            METHODS_ONLY_SERVICE: {
+                "service_id": METHODS_ONLY_SERVICE_ID,
+                "major_version": 1,
+                "minor_version": 0,
+                "methods": {
+                    "SetSignedOffset": {
+                        "id": 1,
+                        "data_structure": {"in": {"type": "int32"}, "out": {"type": "int32"}},
+                    },
+                    "SetGain": {
+                        "id": 2,
+                        "data_structure": {"in": {"type": "float64"}, "out": {"type": "float64"}},
+                    },
+                    "SetEnabled": {
+                        "id": 3,
+                        "data_structure": {"in": {"type": "bool"}, "out": {"type": "bool"}},
+                    },
+                    "Ping": {
+                        "id": 4,
+                        "data_structure": {"in": {"type": "void"}, "out": {"type": "void"}},
+                    },
+                },
+                "events": {},
+            }
+        },
+    }
+
+
+def make_struct_proof_service_definition() -> dict[str, Any]:
+    return {
+        "include": [],
+        "package": "srp.apps",
+        "data_structure": {
+            STRUCT_PROOF_TYPE: {
+                "signed_delta": "int8",
+                "counter": "uint16",
+                "ratio": "float32",
+                "healthy": "bool",
+            }
+        },
+        "someip": {
+            STRUCT_PROOF_SERVICE: {
+                "service_id": STRUCT_PROOF_SERVICE_ID,
+                "major_version": 1,
+                "minor_version": 0,
+                "methods": {
+                    STRUCT_PROOF_METHOD: {
+                        "id": 1,
+                        "data_structure": {"in": {"type": "void"}, "out": {"type": STRUCT_PROOF_TYPE}},
+                    }
+                },
+                "events": {
+                    STRUCT_PROOF_EVENT: {
+                        "id": 0x8001,
+                        "data_structure": {"out": {"type": STRUCT_PROOF_TYPE}},
+                    }
+                },
+            }
+        },
+    }
+
+
+def make_regenerated_copy(
+    repo_root: Path,
+    system_definition_dir: Path,
+    work_dir: Path,
+    extra_definitions: dict[str, dict[str, Any]] | None = None,
+) -> tuple[Path, Path]:
+    """Return (app_root, definition_root) of a regenerated copy with additional service definitions."""
     app_root = work_dir / "app"
     ignore = shutil.ignore_patterns("__pycache__")
     for name in RUNTIME_TREE:
@@ -82,9 +172,11 @@ def make_regenerated_copy(repo_root: Path, system_definition_dir: Path, work_dir
             shutil.copy2(source, app_root / name)
     definition_root = work_dir / "system_definition"
     shutil.copytree(system_definition_dir / "someip", definition_root / "someip", ignore=ignore)
-    service_file = definition_root / "someip" / "proof_service" / "service.json"
-    service_file.parent.mkdir(parents=True)
-    service_file.write_text(json.dumps(make_proof_service_definition(), indent=4), encoding="utf-8")
+    definitions_to_add = extra_definitions or {"proof_service/service.json": make_proof_service_definition()}
+    for rel_path, document in definitions_to_add.items():
+        service_file = definition_root / "someip" / rel_path
+        service_file.parent.mkdir(parents=True, exist_ok=True)
+        service_file.write_text(json.dumps(document, indent=4), encoding="utf-8")
     subprocess.run(
         [sys.executable, "-m", "codegen", "--definitions", str(definition_root / "someip"), "--out", str(app_root)],
         cwd=app_root,
@@ -196,6 +288,164 @@ async def test_should_call_stream_and_record_a_new_service_when_only_the_system_
         "rest reply": rest_reply,
         "ecu call": ecu_call,
         "csv value": csv_value,
+    }
+
+    # then
+    assert observed == expected
+
+
+async def test_should_serve_methods_only_service_over_rest_when_definition_declares_no_events(
+    repo_root: Path,
+    system_definition_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sim_factory: Callable[..., SrpSimulatorProcess],
+    backend_factory: Callable[..., SrpBackendProcess],
+) -> None:
+    # given
+    app_root, definition_root = make_regenerated_copy(
+        repo_root,
+        system_definition_dir,
+        tmp_path,
+        extra_definitions={"methods_only_service/service.json": make_methods_only_service_definition()},
+    )
+    monkeypatch.setenv("SRP_USE_BUILTIN_SIMULATOR", "1")
+    monkeypatch.setenv("SYSTEM_DEFINITION_DIR", str(definition_root))
+    sim = sim_factory(scenario={})
+    backend = backend_factory(app_root=app_root)
+    service_slug = METHODS_ONLY_SERVICE.lower()
+    manifest = json.loads((app_root / GENERATED_MANIFEST).read_text(encoding="utf-8"))
+    service_manifest = next(svc for svc in manifest["services"] if svc["name"] == METHODS_ONLY_SERVICE)
+    expected = {
+        "eventgroup_id": None,
+        "events": [],
+        "int32_reply": (httpx.codes.OK, {"result": 0}),
+        "int32_ecu": f"{METHODS_ONLY_SERVICE}.SetSignedOffset(-123456)",
+        "float64_reply": (httpx.codes.OK, {"result": 0.0}),
+        "float64_ecu": f"{METHODS_ONLY_SERVICE}.SetGain(3.1415926535)",
+        "bool_reply": (httpx.codes.OK, {"result": True}),
+        "bool_ecu": f"{METHODS_ONLY_SERVICE}.SetEnabled(True)",
+        "void_reply": (httpx.codes.OK, {"result": None}),
+        "void_ecu": f"{METHODS_ONLY_SERVICE}.Ping()",
+    }
+
+    # when
+    offset_int32 = sim.log_offset()
+    int32_reply = await call_method_over_rest(backend.base_url, f"/{service_slug}/setsignedoffset", {"setsignedoffset": -123456})
+    int32_ecu = await find_ecu_call(sim, offset_int32, re.compile(rf"{METHODS_ONLY_SERVICE}\.SetSignedOffset\(-?\d+\)"))
+
+    offset_float64 = sim.log_offset()
+    float64_reply = await call_method_over_rest(backend.base_url, f"/{service_slug}/setgain", {"setgain": 3.1415926535})
+    float64_ecu = await find_ecu_call(sim, offset_float64, re.compile(rf"{METHODS_ONLY_SERVICE}\.SetGain\([^)]+\)"))
+
+    offset_bool = sim.log_offset()
+    bool_reply = await call_method_over_rest(backend.base_url, f"/{service_slug}/setenabled", {"setenabled": True})
+    bool_ecu = await find_ecu_call(sim, offset_bool, re.compile(rf"{METHODS_ONLY_SERVICE}\.SetEnabled\((?:True|False)\)"))
+
+    offset_void = sim.log_offset()
+    void_reply = await call_method_over_rest(backend.base_url, f"/{service_slug}/ping", {})
+    void_ecu = await find_ecu_call(sim, offset_void, re.compile(rf"{METHODS_ONLY_SERVICE}\.Ping\(\)"))
+
+    observed = {
+        "eventgroup_id": service_manifest["eventgroup_id"],
+        "events": service_manifest["events"],
+        "int32_reply": int32_reply,
+        "int32_ecu": int32_ecu,
+        "float64_reply": float64_reply,
+        "float64_ecu": float64_ecu,
+        "bool_reply": bool_reply,
+        "bool_ecu": bool_ecu,
+        "void_reply": void_reply,
+        "void_ecu": void_ecu,
+    }
+
+    # then
+    assert observed == expected
+
+
+async def test_should_serve_custom_struct_event_and_method_output_when_only_definition_declares_it(
+    repo_root: Path,
+    system_definition_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sim_factory: Callable[..., SrpSimulatorProcess],
+    backend_factory: Callable[..., SrpBackendProcess],
+) -> None:
+    # given
+    app_root, definition_root = make_regenerated_copy(
+        repo_root,
+        system_definition_dir,
+        tmp_path,
+        extra_definitions={"struct_proof_service/service.json": make_struct_proof_service_definition()},
+    )
+    monkeypatch.setenv("SRP_USE_BUILTIN_SIMULATOR", "1")
+    monkeypatch.setenv("SYSTEM_DEFINITION_DIR", str(definition_root))
+    scenario = {STRUCT_PROOF_SERVICE: [{"event": STRUCT_PROOF_EVENT, "value": STRUCT_EVENT_INPUT, "seconds_after_start": EVENT_DELAY_S}]}
+    sim = sim_factory(scenario=scenario)
+    backend = backend_factory(app_root=app_root)
+    service_slug = STRUCT_PROOF_SERVICE.lower()
+    method_slug = STRUCT_PROOF_METHOD.lower()
+    event_slug = STRUCT_PROOF_EVENT.lower()
+    expected = {
+        "socketio_value": STRUCT_EVENT_EXPECTED,
+        "rest_reply": (httpx.codes.OK, {"result": STRUCT_METHOD_EXPECTED}),
+        "ecu_call": f"{STRUCT_PROOF_SERVICE}.{STRUCT_PROOF_METHOD}()",
+        "csv_value": str(STRUCT_EVENT_EXPECTED),
+    }
+
+    # when
+    socketio_value = await read_event_over_socketio(backend.base_url, f"/{service_slug}", event_slug)
+    log_offset = sim.log_offset()
+    rest_reply = await call_method_over_rest(backend.base_url, f"/{service_slug}/{method_slug}", {})
+    ecu_call = await find_ecu_call(sim, log_offset, re.compile(rf"{STRUCT_PROOF_SERVICE}\.{STRUCT_PROOF_METHOD}\(\)"))
+    csv_value = await record_csv_value(backend.base_url, f"{service_slug}_{event_slug}")
+    observed = {
+        "socketio_value": socketio_value,
+        "rest_reply": rest_reply,
+        "ecu_call": ecu_call,
+        "csv_value": csv_value,
+    }
+
+    # then
+    assert observed == expected
+
+
+def test_should_declare_custom_services_and_structs_in_dart_when_regenerating(
+    repo_root: Path,
+    system_definition_dir: Path,
+    tmp_path: Path,
+) -> None:
+    # given
+    app_root, _definition_root = make_regenerated_copy(
+        repo_root,
+        system_definition_dir,
+        tmp_path,
+        extra_definitions={
+            "methods_only_service/service.json": make_methods_only_service_definition(),
+            "struct_proof_service/service.json": make_struct_proof_service_definition(),
+        },
+    )
+    expected_fields = ", ".join(f'"{field}"' for field in STRUCT_PROOF_FIELDS)
+    expected = {
+        "declares_methods_only_service": True,
+        "declares_int32_method": True,
+        "declares_float64_method": True,
+        "declares_bool_method": True,
+        "declares_empty_events": True,
+        "declares_struct_service": True,
+        "declares_struct_fields": True,
+    }
+
+    # when
+    dart_text = (app_root / GENERATED_DART).read_text(encoding="utf-8")
+    observed = {
+        "declares_methods_only_service": f'ServiceDef(\n    name: "{METHODS_ONLY_SERVICE}",' in dart_text,
+        "declares_int32_method": 'inType: "int32",' in dart_text,
+        "declares_float64_method": 'inType: "float64",' in dart_text,
+        "declares_bool_method": 'inType: "bool",' in dart_text,
+        "declares_empty_events": "events: []," in dart_text,
+        "declares_struct_service": f'ServiceDef(\n    name: "{STRUCT_PROOF_SERVICE}",' in dart_text,
+        "declares_struct_fields": f"fields: [{expected_fields}]," in dart_text,
     }
 
     # then

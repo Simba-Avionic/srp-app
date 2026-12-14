@@ -92,7 +92,7 @@ jobs:
           remote_tip=""
           if git fetch --quiet origin "$BOT_BRANCH" 2>/dev/null; then
             remote_tip=$(git rev-parse FETCH_HEAD)
-            if git log --format='%ae %ce' "HEAD..$remote_tip" | grep -qvxF "$BOT_EMAIL $BOT_EMAIL"; then
+            if git log --format='%ae %ce' "HEAD..$remote_tip" | grep -vxF "$BOT_EMAIL $BOT_EMAIL" >/dev/null; then
               owned=false
             fi
           fi

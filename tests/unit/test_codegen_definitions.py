@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from codegen.definitions import DefinitionError, load_definitions
+from codegen.definitions import MAX_JSON_DEPTH, DefinitionError, load_definitions, parse_json
 from tests.manifest_helpers import NESTING_DEEPER_THAN_PYTHON_RECURSES
 
 pytestmark = pytest.mark.unit
@@ -337,6 +337,53 @@ def test_should_name_the_file_or_path_when_the_definition_breaks_a_rule(
     # when
     with pytest.raises(DefinitionError) as error:
         load_definitions(root, known_defects)
+
+    # then
+    assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param("[" * (MAX_JSON_DEPTH + 1) + "]" * (MAX_JSON_DEPTH + 1), id="just-over-limit"),
+        pytest.param("[" * 50_000 + "]" * 50_000, id="50k-nested-lists"),
+        pytest.param('{"a":' * 40_000 + "1" + "}" * 40_000, id="40k-nested-objects"),
+    ],
+)
+def test_should_reject_json_when_nesting_exceeds_the_depth_limit(raw: str):
+    # given
+    expected = "the JSON nests too deeply"
+
+    # when
+    with pytest.raises(ValueError) as error:
+        parse_json(raw)
+
+    # then
+    assert str(error.value) == expected
+
+
+def test_should_ignore_brackets_inside_strings_when_checking_json_depth():
+    # given
+    payload = "[" * (MAX_JSON_DEPTH + 20) + '"' + "{" * (MAX_JSON_DEPTH + 20)
+    raw = json.dumps({"msg": payload})
+    expected = {"msg": payload}
+
+    # when
+    parsed = parse_json(raw)
+
+    # then
+    assert parsed == expected
+
+
+@pytest.mark.timeout(1)
+def test_should_fail_fast_when_a_long_string_is_never_closed():
+    # given
+    raw = '"\\' * 16_000
+    expected = "Unterminated string starting at: line 1 column 1 (char 0)"
+
+    # when
+    with pytest.raises(ValueError) as error:
+        parse_json(raw)
 
     # then
     assert str(error.value) == expected

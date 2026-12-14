@@ -156,6 +156,8 @@ Responses:
 | 502 | `{"error": "ECU answered with an error message", "return_code": "<ReturnCode name>"}` | ECU replied with message type ERROR: an upstream failure, not a client error |
 | 502 | `{"error": "ECU confirmed, but its reply does not match <out_type>", "sent": true, "payload": "<hex>"}` | ECU replied E_OK but the payload does not decode as `out_type` (wrong length, a bool byte other than 0/1); the command did run |
 | 503 | `{"error": "<Service> (0x<service id, 4 hex digits>): ECU not found within 2.5s, command not sent", "sent": false}` | service not offered within 2.5 s |
+| 503 | `{"error": "<Service> (0x<service id, 4 hex digits>): ECU went offline, command not sent", "sent": false}` | the ECU stopped offering the service between the lookup and the send; nothing was sent |
+| 503 | `{"error": "<Service>: SOME/IP client did not start on <ip>:<port>: <error>", "sent": false, "reason": "client_not_started"}` | the backend's own SOME/IP client for this service failed to start; the ECU may be fine |
 | 504 | `{"error": "Command sent, but the ECU did not confirm it", "sent": true}` | no reply. someipy also drops replies with application return codes (0x0B and up), so those end here after its timeout. |
 
 `/save/*` keeps its routes and response bodies; what changed is how the CSV file is written (see CSV).

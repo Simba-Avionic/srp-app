@@ -474,5 +474,74 @@ void main() {
       // then
       expect(find.text(expected), findsOneWidget);
     });
+
+    testWidgets(
+      'should show that the SOME/IP client failed to start when 503 reports client_not_started',
+      (tester) async {
+        // given
+        final client = MockClient((request) async => http.Response(
+              json.encode({
+                'error': 'EngineService: SOME/IP client did not start',
+                'sent': false,
+                'reason': 'client_not_started',
+              }),
+              503,
+            ));
+        await tester.pumpWidget(methodWidget(makeVoidMethod(), client));
+        const expected = 'Not sent (SOME/IP client failed to start)';
+
+        // when
+        await tester.tap(find.byKey(const Key('btn-TankService-Reset-send')));
+        await tester.pumpAndSettle();
+
+        // then
+        expect(find.text(expected), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'should send the typed value when text confirm dialog SEND is tapped',
+      (tester) async {
+        // given
+        final requests = <http.Request>[];
+        await tester.pumpWidget(methodWidget(
+          makeMethod(name: 'SetMode', confirm: true),
+          echoClient(requests),
+        ));
+        await tester.enterText(find.byKey(const Key('input-TankService-SetMode')), '7');
+        final expected = {'setmode': '7'};
+
+        // when
+        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('confirm-send-TankService-SetMode')));
+        await tester.pumpAndSettle();
+
+        // then
+        expect(json.decode(requests.single.body), expected);
+      },
+    );
+
+    testWidgets(
+      'should cancel without sending when confirm dialog barrier is dismissed',
+      (tester) async {
+        // given
+        final requests = <http.Request>[];
+        await tester.pumpWidget(methodWidget(
+          makeMethod(name: 'SetMode', confirm: true),
+          echoClient(requests),
+        ));
+        await tester.enterText(find.byKey(const Key('input-TankService-SetMode')), '7');
+
+        // when
+        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+
+        // then
+        expect((find.byType(AlertDialog).evaluate().length, requests.length), (0, 0));
+      },
+    );
   });
 }

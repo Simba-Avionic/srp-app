@@ -25,6 +25,8 @@ csv_path = csv_dir / CSV_FILE_NAME
 csv_dir.mkdir(parents=True, exist_ok=True)
 
 csv_lock = asyncio.Lock()
+# Start, stop and reset take turns, so a start cannot revive a writer that a stop is still waiting for.
+lifecycle_lock = asyncio.Lock()
 
 save_task = None
 collect_data_flag = False
@@ -60,7 +62,7 @@ def _collect_row() -> list[str]:
 async def write_row_to_csv(row: list[str]) -> None:
     try:
         async with csv_lock:
-            _append_row(row)
+            await asyncio.to_thread(_append_row, row)
     except Exception as error:
         logger.exception("Error writing to CSV file '{}': {}", csv_path, error)
         raise
@@ -80,7 +82,7 @@ async def save_to_csv(data_generator):
     try:
         logger.info("Starting to save data to CSV file: {}", csv_path)
         async with csv_lock:
-            _start_file()
+            await asyncio.to_thread(_start_file)
 
         async for row in data_generator:
             if not collect_data_flag:
@@ -102,15 +104,21 @@ async def save_to_csv(data_generator):
 
 def _start_file() -> None:
     if csv_path.exists() and csv_path.stat().st_size > 0:
-        with csv_path.open(newline="", encoding="utf-8") as file:
-            existing_header = next(csv.reader(file), [])
-        if existing_header == header:
+        if _existing_header() == header:
             _end_last_line()
             return
         rotated = csv_dir / datetime.now().strftime(ROTATED_NAME_FORMAT)
         csv_path.replace(rotated)
-        logger.warning("CSV columns changed, moved the old file to {}", rotated)
+        logger.warning("CSV columns changed or the header is unreadable, moved the old file to {}", rotated)
     _append_row(header)
+
+
+def _existing_header() -> list[str] | None:
+    try:
+        with csv_path.open(newline="", encoding="utf-8") as file:
+            return next(csv.reader(file), [])
+    except (UnicodeDecodeError, csv.Error):
+        return None
 
 
 def _end_last_line() -> None:
@@ -143,14 +151,12 @@ save_router = APIRouter(prefix="/save", tags=["save"])
 async def start_collecting():
     global collect_data_flag, save_task
 
-    if collect_data_flag and save_task and not save_task.done():
-        return {"status": "Already collecting data", "file": str(csv_path)}
+    async with lifecycle_lock:
+        if collect_data_flag and save_task and not save_task.done():
+            return {"status": "Already collecting data", "file": str(csv_path)}
 
-    if save_task and save_task.done():
-        save_task = None
-
-    collect_data_flag = True
-    save_task = asyncio.create_task(save_to_csv(sample_rows()))
+        collect_data_flag = True
+        save_task = asyncio.create_task(save_to_csv(sample_rows()))
     logger.info("Started collecting data to file: {}", csv_path)
     return {"status": "Started collecting data", "file": str(csv_path)}
 
@@ -159,28 +165,28 @@ async def start_collecting():
 async def stop_collecting():
     global collect_data_flag, save_task
 
-    collect_data_flag = False
-
-    if save_task and not save_task.done():
-        try:
-            await asyncio.wait_for(save_task, timeout=STOP_TIMEOUT_S)
-        except TimeoutError:
-            logger.warning("Timeout waiting for save task to finish")
-            save_task.cancel()
-        except Exception as error:
-            logger.exception("Error stopping save task: {}", error)
-
-    save_task = None
+    async with lifecycle_lock:
+        collect_data_flag = False
+        if save_task and not save_task.done():
+            try:
+                # wait_for cancels the task on timeout and waits for it to end, so no writer outlives the stop.
+                await asyncio.wait_for(save_task, timeout=STOP_TIMEOUT_S)
+            except TimeoutError:
+                logger.warning("Timeout waiting for save task to finish")
+            except Exception as error:
+                logger.exception("Error stopping save task: {}", error)
+        save_task = None
     logger.info("Stopped collecting data")
     return {"status": "Stopped collecting data"}
 
 
 @save_router.post("/reset")
 async def reset_csv_file():
-    if collect_data_flag:
-        return {"status": "error", "message": "Stop collecting before reset"}
-
-    csv_path.unlink(missing_ok=True)
+    async with lifecycle_lock:
+        if collect_data_flag:
+            return {"status": "error", "message": "Stop collecting before reset"}
+        async with csv_lock:
+            await asyncio.to_thread(csv_path.unlink, missing_ok=True)
 
     logger.info("CSV file reset: {}", csv_path)
     return {"status": "CSV file reset", "file": str(csv_path)}
@@ -188,11 +194,15 @@ async def reset_csv_file():
 
 @save_router.get("/data")
 async def get_csv_data():
-    if not csv_path.exists():
-        return {"rows": []}
+    async with csv_lock:
+        return {"rows": await asyncio.to_thread(_read_rows)}
 
+
+def _read_rows() -> list[list[str]]:
+    if not csv_path.exists():
+        return []
     with csv_path.open(encoding="utf-8") as file:
-        return {"rows": list(csv.reader(file))}
+        return list(csv.reader(file))
 
 
 @save_router.get("/download")
@@ -209,17 +219,21 @@ async def download_csv():
 
 @save_router.get("/status")
 async def get_save_status():
-    row_count = 0
-    exists = csv_path.exists()
-    if exists:
-        with csv_path.open(encoding="utf-8") as file:
-            row_count = max(0, sum(1 for _ in file) - 1)
-
+    async with csv_lock:
+        exists, size_bytes, row_count = await asyncio.to_thread(_file_stats)
     return {
         "collecting": collect_data_flag,
         "file": str(csv_path),
         "exists": exists,
-        "size_bytes": csv_path.stat().st_size if exists else 0,
+        "size_bytes": size_bytes,
         "row_count": row_count,
         "task_running": save_task is not None and not save_task.done(),
     }
+
+
+def _file_stats() -> tuple[bool, int, int]:
+    if not csv_path.exists():
+        return False, 0, 0
+    with csv_path.open("rb") as file:
+        line_count = sum(1 for _ in file)
+    return True, csv_path.stat().st_size, max(0, line_count - 1)

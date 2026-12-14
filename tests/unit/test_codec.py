@@ -14,6 +14,9 @@ from tests.manifest_helpers import MANIFEST_PATH
 pytestmark = pytest.mark.unit
 
 SLUG = "setvalue"
+FLOAT32_MAX_BITS = 0x7F7FFFFF
+FLOAT32_SIGN_BIT = 0x80000000
+NEAR_MAXIMUM_PATTERNS = 2**14
 
 
 def make_method(in_type: str, control: str = "text", option_values: tuple[Any, ...] = ()) -> MethodSpec:
@@ -196,6 +199,8 @@ def test_should_encode_little_endian_and_decode_back_when_the_type_is_known(type
         ("float32", struct.pack("<f", math.nan), None),
         ("float64", struct.pack("<d", -math.inf), None),
         ("GPSDataStructure", struct.pack("<fff", 1.5, math.inf, 2.5), [1.5, None, 2.5]),
+        ("float32", struct.pack("<I", FLOAT32_MAX_BITS), 3.4028235e38),
+        ("float32", struct.pack("<I", FLOAT32_SIGN_BIT | FLOAT32_MAX_BITS), -3.4028235e38),
     ],
 )
 def test_should_decode_the_payload_when_it_is_a_struct_or_a_non_finite_float(type_name: str, payload: bytes, expected: Any):
@@ -207,6 +212,21 @@ def test_should_decode_the_payload_when_it_is_a_struct_or_a_non_finite_float(typ
 
     # then
     assert decoded == expected
+
+
+def test_should_decode_every_float32_to_a_number_that_packs_back_to_the_same_bits_when_it_is_near_the_maximum():
+    # given
+    codec = make_codec()
+    patterns = [
+        sign | bits for sign in (0, FLOAT32_SIGN_BIT) for bits in range(FLOAT32_MAX_BITS - NEAR_MAXIMUM_PATTERNS, FLOAT32_MAX_BITS + 1)
+    ]
+    expected: list[int] = []
+
+    # when
+    changed = [bits for bits in patterns if struct.pack("<f", codec.decode("float32", struct.pack("<I", bits))) != struct.pack("<I", bits)]
+
+    # then
+    assert changed == expected
 
 
 @pytest.mark.parametrize(

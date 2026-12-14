@@ -119,7 +119,7 @@ def load_manifest(path: Path) -> Manifest:
             structs={name: tuple((field, type_) for field, type_ in fields) for name, fields in document["structs"].items()},
             services=tuple(_service_from_json(service) for service in document["services"]),
         )
-    except (OSError, KeyError, TypeError, ValueError) as error:
+    except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         raise ManifestError(f"{path}: not a valid manifest ({error!r}); run `make generate`") from error
 
 
@@ -137,7 +137,7 @@ def check_value(type_name: str, value: Any, where: str) -> None:
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise ValueError(f"{where}: {value!r} is not a {type_name}")
         try:
-            struct.pack(BYTE_ORDER + PRIMITIVE_FORMATS[type_name], value)
+            struct.pack(BYTE_ORDER + PRIMITIVE_FORMATS[type_name], float(value))
         except OverflowError as error:
             raise ValueError(f"{where}: {value!r} does not fit a {type_name}") from error
         if not math.isfinite(value):
@@ -217,6 +217,8 @@ def _event(event: Event, overlay: EventOverlay, dotted: str) -> EventSpec:
             raise ManifestError(f"{dotted}.{key}: needs a numeric event, got {event.type}")
     if overlay.divisor is not None and event.type in FLOAT_TYPES:
         raise ManifestError(f"{dotted}.divisor: a {event.type} is already in engineering units")
+    if overlay.divisor is not None and not all(math.isfinite(bound / overlay.divisor) for bound in INTEGER_RANGES[event.type]):
+        raise ManifestError(f"{dotted}.divisor: scaling {event.type} by {overlay.divisor!r} does not fit a finite float")
     return EventSpec(
         name=event.name,
         slug=slug(event.name),

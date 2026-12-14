@@ -108,10 +108,14 @@ E2E_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
         {"event": "primeStatusEvent", "value": 1, "seconds_after_start": 0.25},
     ],
     "GPSService": [
-        {"event": "GPSStatusEvent", "value": {"latitude": 52.25, "longitude": 21.0, "altitude": 125.5}, "seconds_after_start": 0.25},
+        {
+            "event": "GPSStatusEvent",
+            "value": {"latitude": 52.2296756, "longitude": 21.0122393, "altitude": 125.375},
+            "seconds_after_start": 0.25,
+        },
         {
             "event": "GPSRMCStatusEvent",
-            "value": {"latitude": 52.25, "longitude": 21.0, "speed": 15.75, "angle": 182.5},
+            "value": {"latitude": 52.2296756, "longitude": 21.0122393, "speed": 15.625, "angle": 182.345},
             "seconds_after_start": 0.25,
         },
         {"event": "GPSVTGStatusEvent", "value": {"trueCourse": 185.25, "relativeSpeed": 16.5}, "seconds_after_start": 0.25},
@@ -135,7 +139,7 @@ E2E_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
         {"event": "newBoardTempEvent_3", "value": -50, "seconds_after_start": 0.25},
         {
             "event": "newBME280Event",
-            "value": {"temperature": 24.5, "humidity": 55.25, "altitude": 1234.5},
+            "value": {"temperature": 24.125, "humidity": 55.375, "altitude": 1234.567},
             "seconds_after_start": 0.25,
         },
         {

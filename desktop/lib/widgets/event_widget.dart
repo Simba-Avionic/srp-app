@@ -42,7 +42,8 @@ class _EventWidgetState extends State<EventWidget> {
     _eventService = widget.eventService ??
         EventWidget.serviceFactory?.call() ??
         EventService();
-    _resetMovingAverage();
+    final smoothing = widget.event.smoothing;
+    _movingAverage = smoothing == null ? null : MovingAverage(smoothing);
     _eventService.initializeSocket(widget.serviceSlug, widget.event.slug);
     _eventService.onConnectionStateChanged((connected) {
       if (!mounted) {
@@ -67,10 +68,10 @@ class _EventWidgetState extends State<EventWidget> {
     _eventService.connect();
   }
 
-  /// Samples from before an outage must not blend into the first values after it.
+  /// Samples from before an outage or telemetry fault must not blend into
+  /// the first values after it.
   void _resetMovingAverage() {
-    final smoothing = widget.event.smoothing;
-    _movingAverage = smoothing == null ? null : MovingAverage(smoothing);
+    _movingAverage?.reset();
   }
 
   @override
@@ -99,6 +100,7 @@ class _EventWidgetState extends State<EventWidget> {
       if (parsed != null) {
         return formatDisplayValue(movingAverage.add(parsed));
       }
+      movingAverage.reset();
     }
     return formatDisplayValue(value);
   }
@@ -115,6 +117,7 @@ class _EventWidgetState extends State<EventWidget> {
   Widget build(BuildContext context) {
     final serviceName = widget.serviceName;
     final eventName = widget.event.name;
+    final isStruct = widget.event.fields != null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -155,8 +158,8 @@ class _EventWidgetState extends State<EventWidget> {
                         fontStyle:
                             _isOffline ? FontStyle.italic : FontStyle.normal,
                       ),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 2,
+                      overflow: isStruct ? null : TextOverflow.ellipsis,
+                      maxLines: isStruct ? null : 2,
                     ),
                   ),
                 ),

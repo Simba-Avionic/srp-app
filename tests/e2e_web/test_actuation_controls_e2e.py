@@ -6,6 +6,7 @@ Every case comes from the manifest: one per option of a ``buttons`` method, one 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import pytest
@@ -32,6 +33,8 @@ pytestmark = [
 ]
 
 TEXT_CONTROL_SAMPLE = "1"
+CONFIRM_DIALOG_TITLE = "Confirm command"
+RPC_CALL_LINE = re.compile(r"^.*\bcalled from\b.*$", re.MULTILINE)
 NO_REQUEST_WAIT_MS = 1_000
 
 # Written out, not read from the manifest, so dropping a confirm from srp_app.json fails this suite.
@@ -73,6 +76,14 @@ class ActuationActionCase:
     @property
     def test_id(self) -> str:
         return f"{self.service_name}.{self.method_name}-{self.button_semantic_suffix}"
+
+    @property
+    def expected_confirm_body(self) -> str:
+        if self.control == "send":
+            return f"Send {self.service_name} {self.method_name}?"
+        if self.control == "buttons":
+            return f"Send {self.button_semantic_suffix} ({self.sim_arg}) to {self.service_name} {self.method_name}?"
+        return f"Send {self.sim_arg} to {self.service_name} {self.method_name}?"
 
 
 def _build_actuation_cases() -> list[ActuationActionCase]:
@@ -134,13 +145,37 @@ def _click_and_verify_actuation(
     offset = e2e_stack.sim_log_offset()
 
     expected_path = case.expected_http_path
-    with page.expect_response(
-        lambda r: r.url.endswith(expected_path) and r.request.method == "POST",
-        timeout=15_000,
-    ) as resp_info:
-        button.click()
-        if case.confirm:
+    if case.confirm:
+        premature_posts: list[Request] = []
+
+        def _record_post(request: Request) -> None:
+            if request.method == "POST":
+                premature_posts.append(request)
+
+        page.on("request", _record_post)
+        try:
+            button.click()
+            expect(page.get_by_text(CONFIRM_DIALOG_TITLE, exact=True)).to_be_visible(timeout=10_000)
+            expect(page.get_by_text(case.expected_confirm_body, exact=True)).to_be_visible(timeout=10_000)
+            assert [req.url for req in premature_posts] == [], (
+                f"{case.test_id}: confirmed command sent premature POST(s) before SEND: {[req.url for req in premature_posts]}"
+            )
+            e2e_stack.assert_no_sim_rpcs(start_offset=offset)
+        finally:
+            page.remove_listener("request", _record_post)
+
+        with page.expect_response(
+            lambda r: r.url.endswith(expected_path) and r.request.method == "POST",
+            timeout=15_000,
+        ) as resp_info:
             confirm_dialog_button(page, CONFIRM_SEND_LABEL).click()
+    else:
+        with page.expect_response(
+            lambda r: r.url.endswith(expected_path) and r.request.method == "POST",
+            timeout=15_000,
+        ) as resp_info:
+            button.click()
+        expect(page.get_by_text(CONFIRM_DIALOG_TITLE, exact=True)).to_have_count(0)
 
     resp = resp_info.value
     assert resp.status == 200, f"{case.test_id}: expected HTTP 200 for POST {expected_path}, got {resp.status}"
@@ -173,24 +208,52 @@ def test_every_control_of_a_service_reaches_the_ecu_e2e(
             _click_and_verify_actuation(e2e_stack, page, case)
 
 
-def test_cancelling_the_confirm_dialog_sends_nothing_e2e(
+@pytest.mark.parametrize(
+    "service_name, method_name, suffix, expected_message",
+    [
+        pytest.param("EngineService", "SetMode", "ARM", "Send ARM (2) to EngineService SetMode?", id="buttons"),
+        pytest.param("MainService", "setMode", SEND_SUFFIX, f"Send {TEXT_CONTROL_SAMPLE} to MainService setMode?", id="text"),
+        pytest.param("PrimerService", "StartPrime", SEND_SUFFIX, "Send PrimerService StartPrime?", id="send"),
+    ],
+)
+def test_should_name_the_command_and_send_nothing_when_the_confirm_dialog_is_cancelled_e2e(
     e2e_stack: FullE2EStack,
     page: Page,
+    service_name: str,
+    method_name: str,
+    suffix: str,
+    expected_message: str,
 ) -> None:
-    """Cancel on a confirm dialog sends no HTTP request and no SOME/IP call."""
-    case = next(case for case in ALL_ACTUATION_CASES if case.confirm)
+    # given
+    case = next(
+        case
+        for case in ALL_ACTUATION_CASES
+        if (case.service_name, case.method_name, case.button_semantic_suffix) == (service_name, method_name, suffix)
+    )
     login_as_admin(page, e2e_stack.base_url)
     button = _prepare_click(page, case)
     posts: list[Request] = []
     page.on("request", lambda request: posts.append(request) if request.method == "POST" else None)
     offset = e2e_stack.sim_log_offset()
+    dialog_title = page.get_by_text(CONFIRM_DIALOG_TITLE, exact=True)
+    expected = {"dialog message": 1, "dialog closed": 0, "posts": [], "ecu calls": []}
 
+    # when
     button.click()
+    dialog_title.wait_for(state="visible", timeout=10_000)
+    dialog_message = page.get_by_text(expected_message, exact=True).count()
     confirm_dialog_button(page, CONFIRM_CANCEL_LABEL).click()
+    dialog_title.wait_for(state="detached", timeout=10_000)
     page.wait_for_timeout(NO_REQUEST_WAIT_MS)
+    observed = {
+        "dialog message": dialog_message,
+        "dialog closed": dialog_title.count(),
+        "posts": [request.url for request in posts],
+        "ecu calls": RPC_CALL_LINE.findall(e2e_stack.read_sim_logs(start_offset=offset)),
+    }
 
-    assert [request.url for request in posts] == []
-    e2e_stack.assert_no_sim_rpcs(start_offset=offset)
+    # then
+    assert observed == expected
 
 
 def test_should_find_every_confirmed_command_when_building_the_cases() -> None:

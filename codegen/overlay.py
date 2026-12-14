@@ -100,7 +100,7 @@ def _method(entry: Any, where: str, dotted: str) -> MethodOverlay:
     if not isinstance(options, list):
         raise DefinitionError(f"{where}: {dotted}.options must be a list")
     parsed = tuple(_option(option, where, f"{dotted}.options[{index}]") for index, option in enumerate(options))
-    if (control == CONTROL_BUTTONS) != bool(parsed):
+    if (control == CONTROL_BUTTONS) != bool(parsed) or (control != CONTROL_BUTTONS and "options" in entry):
         raise DefinitionError(f"{where}: {dotted}: options are required for control buttons and allowed only there")
     file_prefix = f"{where}: "
     require_unique(

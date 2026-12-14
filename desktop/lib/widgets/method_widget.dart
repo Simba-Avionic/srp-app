@@ -134,6 +134,9 @@ class _MethodWidgetState extends State<MethodWidget> {
 
   static String _errorLabel(Object error) {
     if (error is MethodRequestException) {
+      if (error.clientNotStarted) {
+        return 'Not sent (SOME/IP client failed to start)';
+      }
       if (error.notSent) return 'Not sent (ECU offline)';
       if (error.sentNotConfirmed) return 'Sent, not confirmed';
       if (error.sentReplyUnreadable) return 'Sent, reply unreadable';

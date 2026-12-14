@@ -69,8 +69,11 @@ LIVE_TELEMETRY_EXPECTATIONS: tuple[TelemetryExpectation, ...] = (
     TelemetryExpectation("PrimerService", "primeStatusEvent", "1"),
     TelemetryExpectation("FileLoggerApp", "LoggingState", "1"),
     TelemetryExpectation("SysStatService", "NewSystemUsage", _struct_display("SysStatType", "42.5", "31.25", "68.75")),
-    TelemetryExpectation("GPSService", "GPSStatusEvent", _struct_display("GPSDataStructure", "52.25", "21", "125.5")),
-    TelemetryExpectation("GPSService", "GPSRMCStatusEvent", _struct_display("GPSRMCDataStructure", "52.25", "21", "15.75", "182.5")),
+    # The backend sends the shortest decimal that round-trips the float32: 52.2296756 -> 52.229675.
+    TelemetryExpectation("GPSService", "GPSStatusEvent", _struct_display("GPSDataStructure", "52.229675", "21.01224", "125.375")),
+    TelemetryExpectation(
+        "GPSService", "GPSRMCStatusEvent", _struct_display("GPSRMCDataStructure", "52.229675", "21.01224", "15.625", "182.345")
+    ),
     TelemetryExpectation("GPSService", "GPSVTGStatusEvent", _struct_display("GPSVTGDataStructure", "185.25", "16.5")),
     TelemetryExpectation("RecoveryService", "NewParachuteStatusEvent", "2"),
     TelemetryExpectation("MainService", "CurrentModeStatusEvent", "3"),
@@ -78,7 +81,7 @@ LIVE_TELEMETRY_EXPECTATIONS: tuple[TelemetryExpectation, ...] = (
     TelemetryExpectation("EnvAppFc", "newBoardTempEvent_1", "26.50"),
     TelemetryExpectation("EnvAppFc", "newBoardTempEvent_2", "27.20"),
     TelemetryExpectation("EnvAppFc", "newBoardTempEvent_3", "-5"),
-    TelemetryExpectation("EnvAppFc", "newBME280Event", _struct_display("BME280DataStructure", "24.5", "55.25", "1234.5")),
+    TelemetryExpectation("EnvAppFc", "newBME280Event", _struct_display("BME280DataStructure", "24.125", "55.375", "1234.567")),
     TelemetryExpectation("EnvAppFc", "newIMUEvent", _struct_display("IMUDataStructure", "0.25", "-0.5", "0.75", "0", "-0.25", "9.75")),
     TelemetryExpectation(
         "RadioService", "RadioStatusEvent", _struct_display("RadioDataType", "300", "512", "195", "190", "85", "30", "32")

@@ -548,6 +548,8 @@ class TestSafetyUnderLoadAndValidation:
             ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": 1.5}),
             ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": True}),
             ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": False}),
+            ("/fcradioservice/setgseoxidizerfillvalve", {"setgseoxidizerfillvalve": 3}),
+            ("/fcradioservice/setgsepfsfillvalve", {"setgsepfsfillvalve": 3}),
         ],
         ids=[
             "engine-domain-invalid-99",
@@ -558,6 +560,8 @@ class TestSafetyUnderLoadAndValidation:
             "valve-float-1.5",
             "valve-bool-True",
             "valve-bool-False",
+            "gse-ox-valve-domain-invalid-3",
+            "gse-pfs-valve-domain-invalid-3",
         ],
     )
     async def test_domain_invalid_float_and_bool_inputs_should_return_422(
@@ -756,6 +760,8 @@ class TestSafetyUnderLoadAndValidation:
             ("/recoveryservice/unreefeparachute", {}),
             ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": 1}),
             ("/secservoservice/setetanolmainvalve", {"setetanolmainvalve": 1}),
+            ("/fcradioservice/setgseoxidizerfillvalve", {"setgseoxidizerfillvalve": 1}),
+            ("/fcradioservice/setgsepfsfillvalve", {"setgsepfsfillvalve": 1}),
             ("/mainservice/setmode", {"setmode": 2}),
         ],
     )

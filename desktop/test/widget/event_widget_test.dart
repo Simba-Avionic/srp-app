@@ -107,18 +107,22 @@ void main() {
       expect(shown, ['0', '15', '30', '60']);
     });
 
-    testWidgets('non-numeric and non-finite samples do not enter the moving average', (tester) async {
+    testWidgets('should reset the moving average when non-numeric or non-finite samples arrive', (tester) async {
+      // given
       final fakeService = FakeEventService();
       await tester.pumpWidget(eventWidget(makeEvent(smoothing: 40), fakeService));
       final shown = <String?>[];
+      const expected = ['40', '-', '-', '-', '60'];
 
+      // when
       for (final value in [40, double.nan, double.infinity, null, 60]) {
         fakeService.emitEvent(value);
         await tester.pump();
         shown.add(shownValue(tester, 'levelEvent'));
       }
 
-      expect(shown, ['40', '-', '-', '-', '50']);
+      // then
+      expect(shown, expected);
     });
 
     testWidgets('appends the unit after the value, not before the first value', (tester) async {
@@ -238,5 +242,30 @@ void main() {
         expect(find.bySemanticsLabel('TankService levelEvent: 23.46'), findsOneWidget);
       },
     );
+
+    testWidgets('should show a long struct in full when it arrives', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(
+        makeEvent(
+          name: 'radioEvent',
+          fields: ['frequency', 'bandwidth', 'spreadingFactor', 'codingRate', 'txPower', 'rssi', 'snr'],
+        ),
+        fakeService,
+      ));
+      const expected = (
+        'frequency: 4660, bandwidth: 1281, spreadingFactor: 180, codingRate: 175, txPower: 90, rssi: 40, snr: 42',
+        null,
+        null,
+      );
+
+      // when
+      fakeService.emitEvent([4660, 1281, 180, 175, 90, 40, 42]);
+      await tester.pump();
+
+      // then
+      final text = tester.widget<Text>(find.byKey(const Key('event-value-TankService-radioEvent')));
+      expect((text.data, text.maxLines, text.overflow), expected);
+    });
   });
 }

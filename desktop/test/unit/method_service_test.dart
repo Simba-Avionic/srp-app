@@ -197,7 +197,7 @@ void main() {
     });
 
     test(
-        'defaultTimeout is null so UI does not prematurely abort while backend find_service() is unbounded',
+        'defaultTimeout is null so UI defers timeout classification to the backend',
         () {
       expect(MethodService.defaultTimeout, isNull);
     });
@@ -221,6 +221,51 @@ void main() {
             contains('TimeoutException'),
           ),
         ),
+      );
+    });
+  });
+
+  group('MethodRequestException parsing', () {
+    Future<MethodRequestException> captureError(http.Response response) async {
+      final client = MockClient((request) async => response);
+      try {
+        await MethodService.sendRequest(
+          serviceSlug: 'engineservice',
+          methodSlug: 'setmode',
+          input: '2',
+          client: client,
+        );
+      } on MethodRequestException catch (e) {
+        return e;
+      }
+      fail('Expected MethodRequestException for HTTP ${response.statusCode}');
+    }
+
+    test('should mark clientNotStarted when backend returns 503 with reason client_not_started', () async {
+      // given
+      final response = http.Response(
+        json.encode({
+          'error': 'EngineService: SOME/IP client did not start on 192.168.10.100:10323: Address already in use',
+          'sent': false,
+          'reason': 'client_not_started',
+        }),
+        503,
+      );
+      const expected = (
+        503,
+        true,
+        true,
+        'client_not_started',
+        'EngineService: SOME/IP client did not start on 192.168.10.100:10323: Address already in use',
+      );
+
+      // when
+      final err = await captureError(response);
+
+      // then
+      expect(
+        (err.statusCode, err.notSent, err.clientNotStarted, err.reason, err.error),
+        expected,
       );
     });
   });
