@@ -16,7 +16,3 @@ void resetAllAppTestState({String? adminPassword}) {
   MethodService.httpClient = null;
   MethodService.defaultTimeout = null;
 }
-
-/// Alias for [resetAllAppTestState].
-void resetAllAppSingletons({String? adminPassword}) =>
-    resetAllAppTestState(adminPassword: adminPassword);
