@@ -7,6 +7,8 @@ on:
       - master
       - main
   workflow_dispatch:
+  # release-docker.yml runs the whole suite on the tagged commit before it publishes images.
+  workflow_call:
 
 permissions:
   contents: read

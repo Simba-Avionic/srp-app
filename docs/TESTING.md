@@ -147,6 +147,8 @@ With `CI=true` a missing `system_definition` fails the run instead of skipping t
 
 In GitHub Actions (`.github/workflows/ci.yml`) the jobs that need the definition check out srp-app with the submodule (`submodules: true`), so tests use the pinned commit. The integration and E2E jobs also check out `srp-simulations` next to `srp-app` and symlink `system_definition` beside it. Both repositories are public, so no secret is needed and fork PRs run every job.
 
+Releases are gated on the same suite. Pushing a `vMAJOR.MINOR.PATCH` tag runs `.github/workflows/release-docker.yml`, which first runs the whole of `ci.yml` on the tagged commit (its `ci` job calls it through `workflow_call`, so every CI job runs). The proxy and desktop images (`:<version>`, `:v<version>` and `:latest`) are built and pushed only after every CI job passes; if one fails, no image is published. `tests/unit/test_ci_workflows.py` checks that every job that pushes an image needs the `ci` job and has no `if:` with a status function (`always()`, `!cancelled()`, `failure()`) that would let it run after CI failed.
+
 ---
 
 ## 4. Known Gaps (`XFAIL` Tracker)

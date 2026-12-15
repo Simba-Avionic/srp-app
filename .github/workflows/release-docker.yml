@@ -20,6 +20,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ci:
+    name: CI
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   generate-check:
     name: generated files up to date
     runs-on: ubuntu-latest
@@ -41,6 +47,7 @@ jobs:
   build-proxy:
     name: proxy
     needs:
+      - ci
       - generate-check
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -93,6 +100,7 @@ jobs:
   build-desktop:
     name: desktop
     needs:
+      - ci
       - generate-check
     runs-on: ubuntu-latest
     timeout-minutes: 90
