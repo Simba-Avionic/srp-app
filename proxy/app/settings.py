@@ -22,3 +22,5 @@ def _get(key: str, cast=str):
 MULTICAST_GROUP = _get("MULTICAST_GROUP")
 INTERFACE_IP = _get("INTERFACE_IP")
 SD_PORT = _get("SD_PORT", int)
+# Browser pages on other origins that may send commands; the UI served by nginx is same-origin and needs no entry.
+CORS_ALLOWED_ORIGINS: list[str] = _get("CORS_ALLOWED_ORIGINS", lambda value: value.split(","))

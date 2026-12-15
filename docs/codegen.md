@@ -153,6 +153,7 @@ Responses:
 | --- | --- | --- |
 | 200 | `{"result": value}` | ECU replied RESPONSE with E_OK; value decoded with `out_type` (`null` for void, a list for structs) |
 | 400 | `{"error": "Error in method call", "code": "<ReturnCode name>"}` | ECU replied RESPONSE with another return code |
+| 415 | `{"error": "the body must be sent as application/json"}` | the request's `Content-Type` is not `application/json`; nothing is sent. A browser sends a text/plain or form POST to another origin without a CORS preflight, so without this any web page could send commands |
 | 422 | `{"error": "..."}` | invalid input, as above |
 | 500 | `{"error": "..."}` | anything unexpected, including a message type other than RESPONSE or ERROR |
 | 502 | `{"error": "ECU answered with an error message", "return_code": "<ReturnCode name>"}` | ECU replied with message type ERROR: an upstream failure, not a client error |

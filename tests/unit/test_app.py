@@ -15,6 +15,9 @@ pytestmark = pytest.mark.unit
 DEEP_NESTING = 40_000
 SID = "browser"
 REQUEST = "Requesting event data"
+JSON_HEADERS = {"Content-Type": "application/json"}
+PARACHUTE_ROUTE = "/recoveryservice/openreefedparachute"
+FOREIGN_ORIGIN = "https://evil.example"
 
 
 def make_tagged_value(service_slug: str) -> Any:
@@ -48,7 +51,7 @@ def test_should_answer_422_when_the_json_body_nests_far_too_deeply(app_module: M
     expected = (422, {"error": "the body is not valid JSON: the JSON nests too deeply"})
 
     # when
-    response = TestClient(app_module.asgi_app).post(f"/{client.spec.slug}/{method.slug}", content=body)
+    response = TestClient(app_module.asgi_app).post(f"/{client.spec.slug}/{method.slug}", content=body, headers=JSON_HEADERS)
 
     # then
     assert (response.status_code, response.json()) == expected
@@ -79,6 +82,35 @@ async def test_should_answer_every_live_event_with_its_own_value_when_a_browser_
 
     # then
     assert emitted == expected
+
+
+def test_should_answer_415_when_a_command_body_is_not_declared_as_json(app_module: ModuleType):
+    # given
+    expected = (415, {"error": "the body must be sent as application/json"})
+
+    # when
+    response = TestClient(app_module.asgi_app).post(
+        PARACHUTE_ROUTE, content="{}", headers={"Content-Type": "text/plain", "Origin": FOREIGN_ORIGIN}
+    )
+
+    # then
+    assert (response.status_code, response.json()) == expected
+
+
+def test_should_refuse_the_cors_preflight_when_a_command_comes_from_a_foreign_origin(app_module: ModuleType):
+    # given
+    preflight_headers = {
+        "Origin": FOREIGN_ORIGIN,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    }
+    expected = (400, None)
+
+    # when
+    response = TestClient(app_module.asgi_app).options(PARACHUTE_ROUTE, headers=preflight_headers)
+
+    # then
+    assert (response.status_code, response.headers.get("access-control-allow-origin")) == expected
 
 
 def test_should_keep_the_traceback_when_a_stdlib_logger_logs_an_exception(

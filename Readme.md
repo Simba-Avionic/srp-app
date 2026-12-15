@@ -90,6 +90,7 @@ Edytuj `proxy/app/config.json`:
 | `MULTICAST_GROUP` | `224.224.224.245` | Adres multicast SOME/IP SD | Musi być zgodny z siecią ECU i biblioteką someipy |
 | `INTERFACE_IP` | `192.168.10.49` | IP interfejsu, na którym proxy binduje porty UDP klientów (`client_port_base` z `srp_app.json` plus indeks usługi; dziś 10319–10335 dla 17 usług) | **Najważniejszy parametr** — ustaw IP maszyny (np. RPi) w sieci, w której siedzą ECU |
 | `SD_PORT` | `30490` | Port Service Discovery | Standardowy port SOME/IP SD |
+| `CORS_ALLOWED_ORIGINS` | `["http://localhost", "http://127.0.0.1"]` | Originy stron w przeglądarce, które mogą wysyłać komendy do API (zmienna środowiskowa: lista po przecinku) | UI z nginx (Docker) działa w tym samym originie i nie potrzebuje wpisu. Dodaj origin tylko, gdy UI jest serwowane spod innego adresu lub portu niż API (np. `make run-web`: `http://localhost` → `http://localhost:5000`) |
 
 **Przed startem** na hoście (wymagane przez someipy):
 

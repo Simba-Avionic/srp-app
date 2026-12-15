@@ -669,39 +669,6 @@ class TestSafetyUnderLoadAndValidation:
             f"Rejected pyrotechnic request {endpoint} still transmitted SOME/IP packet!"
         )
 
-    async def test_cors_currently_reflects_arbitrary_origin_with_credentials(
-        self, safety_live_stack: LiveSomeIpStack
-    ) -> None:
-        """Characterizes current CORS misconfiguration: allow_origins=['*'] + allow_credentials=True."""
-        evil_origin = "https://evil.example"
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=10.0
-        ) as client:
-            preflight = await client.options(
-                "/engineservice/setmode",
-                headers={
-                    "Origin": evil_origin,
-                    "Access-Control-Request-Method": "POST",
-                    "Access-Control-Request-Headers": "content-type",
-                },
-            )
-            post_resp = await client.post(
-                "/engineservice/setmode",
-                json={"setmode": 1},
-                headers={"Origin": evil_origin},
-            )
-
-        assert preflight.headers.get("access-control-allow-origin") == evil_origin
-        assert preflight.headers.get("access-control-allow-credentials") == "true"
-        assert post_resp.status_code == 200
-        assert post_resp.headers.get("access-control-allow-origin") == evil_origin
-        assert post_resp.headers.get("access-control-allow-credentials") == "true"
-
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN SECURITY BUG: CORSMiddleware combines allow_origins=['*'] with allow_credentials=True, reflecting arbitrary Origins",
-    )
     async def test_cors_should_reject_evil_origin_for_cross_origin_actuation(
         self, safety_live_stack: LiveSomeIpStack
     ) -> None:
