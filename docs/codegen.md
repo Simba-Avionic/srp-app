@@ -143,7 +143,8 @@ contains `NaN`/`Infinity`, holds a number too large to convert, or is nested too
 input too (422), never a 500.
 
 Commands sent while an ECU is offline wait up to 2.5 s for it, and reach it in the order they were
-sent.
+sent. An ECU that sends a stop offer is offline from then on, until it offers the service again, from
+the same endpoint or a new one. A stop offer from another instance or version of the service does not stop commands.
 
 Responses:
 

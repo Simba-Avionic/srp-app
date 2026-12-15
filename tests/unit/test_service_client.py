@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import socket
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
-from dataclasses import replace
+from contextlib import suppress
+from dataclasses import dataclass, replace
 from ipaddress import IPv4Address
 from types import SimpleNamespace
 from typing import Any
@@ -11,9 +14,16 @@ from typing import Any
 import pytest
 from loguru import logger
 from someipy import TransportLayerProtocol
-from someipy._internal.someip_sd_builder import build_offer_service_sd_header, build_stop_offer_service_sd_header
+from someipy._internal.message_types import MessageType
+from someipy._internal.someip_header import SomeIpHeader
+from someipy._internal.someip_sd_builder import (
+    build_offer_service_sd_header,
+    build_stop_offer_service_sd_header,
+    build_subscribe_eventgroup_ack_entry,
+    build_subscribe_eventgroup_ack_sd_header,
+)
 from someipy._internal.someip_sd_header import SdService
-from someipy._internal.utils import DatagramAdapter
+from someipy._internal.store_with_timeout import StoreWithTimeout
 from someipy.service_discovery import ServiceDiscoveryProtocol
 
 from codegen.model import EventSpec, MethodSpec, ServiceSpec
@@ -43,6 +53,35 @@ LOOPBACK = "127.0.0.1"
 SD_MULTICAST_GROUP = "224.224.224.245"
 OFFER_TTL_S = 30
 MAX_DATAGRAM_BYTES = 2048
+OTHER_INSTANCE_ID = 2
+OTHER_MINOR_VERSION = 1
+SOMEIP_HEADER_AFTER_LENGTH_BYTES = 8
+SOMEIP_PROTOCOL_VERSION = 1
+SUBSCRIPTION_ACK_TTL_S = 5
+SD_SETTLE_S = 0.05
+ECU_RESTARTS = 5
+# Nothing listens here; an offer only needs an endpoint.
+OTHER_ECU_PORT = 9
+EXPIRING_OFFER_TTL_S = 0.3
+# Stalling the loop across the offer's expiry makes its TTL timer and the command's start due in the same step.
+LOOP_STALL_S = 0.1
+START_AFTER_EXPIRY_S = 0.001
+MAX_REMOVES = 100
+# Longer than someipy may take to store an offer while the loop is busy, for example with a burst of SD messages.
+BUSY_LOOP_S = 1.5
+
+
+class StoreFailingOnBusyLoop(StoreWithTimeout):
+    # A loop that calls remove without ever yielding would hang the test instead of failing it.
+    def __init__(self) -> None:
+        super().__init__()
+        self.removes = 0
+
+    async def remove(self, object_to_remove: Any) -> None:
+        self.removes += 1
+        if self.removes > MAX_REMOVES:
+            raise RuntimeError(f"remove called {self.removes} times")
+        await super().remove(object_to_remove)
 
 
 class FakeInstance:
@@ -51,9 +90,10 @@ class FakeInstance:
         self.offer_stopped = False
         self.sent: list[bytes] = []
         self.on_event: Callable[[Any], None] | None = None
+        self._offered_services = StoreFailingOnBusyLoop()
 
     def service_found(self) -> bool:
-        return self.found
+        return self.found or bool(self._offered_services.values)
 
     async def call_method(self, method_id: int, payload: bytes) -> None:
         if self.offer_stopped:
@@ -66,13 +106,47 @@ class FakeInstance:
     def subscribe_eventgroup(self, eventgroup_id: int) -> None:
         pass
 
+    def handle_stop_offer_service(self, offered_service: SdService) -> None:
+        pass
+
     async def close(self) -> None:
         pass
 
 
 class FakeServiceDiscovery:
-    def attach(self, instance: FakeInstance) -> None:
-        pass
+    def __init__(self) -> None:
+        self.observers: list[Any] = []
+
+    def attach(self, observer: Any) -> None:
+        self.observers.append(observer)
+
+
+@dataclass
+class LoopbackSd:
+    client: ServiceClient
+    ecu: socket.socket
+    deliver: Callable[[Any], None]
+    sessions: Iterator[int]
+
+    def offer(
+        self,
+        instance_id: int = 1,
+        major_version: int = SERVICE.major_version,
+        minor_version: int = 0,
+        port: int | None = None,
+    ) -> SdService:
+        endpoint = (IPv4Address(LOOPBACK), self.ecu.getsockname()[1] if port is None else port)
+        return SdService(SERVICE.id, instance_id, major_version, minor_version, OFFER_TTL_S, endpoint, TransportLayerProtocol.UDP)
+
+    def send_offer(self, offer: SdService) -> None:
+        self.deliver(build_offer_service_sd_header([offer], next(self.sessions), True))
+
+    def send_stop_offer(self, offer: SdService) -> None:
+        self.deliver(build_stop_offer_service_sd_header([offer], next(self.sessions), True))
+
+    def send_subscribe_ack(self) -> None:
+        ack = build_subscribe_eventgroup_ack_entry(SERVICE.id, 1, SERVICE.major_version, SUBSCRIPTION_ACK_TTL_S, SERVICE.eventgroup_id)
+        self.deliver(build_subscribe_eventgroup_ack_sd_header(ack, next(self.sessions), True))
 
 
 def make_event_message(payload: bytes) -> SimpleNamespace:
@@ -80,7 +154,14 @@ def make_event_message(payload: bytes) -> SimpleNamespace:
 
 
 @pytest.fixture
-async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[ServiceClient, FakeInstance]]:
+def service_discovery() -> FakeServiceDiscovery:
+    return FakeServiceDiscovery()
+
+
+@pytest.fixture
+async def running(
+    monkeypatch: pytest.MonkeyPatch, service_discovery: FakeServiceDiscovery
+) -> AsyncIterator[tuple[ServiceClient, FakeInstance]]:
     instance = FakeInstance()
 
     async def construct(**_: Any) -> FakeInstance:
@@ -88,7 +169,7 @@ async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[Servic
 
     monkeypatch.setattr(service_client, "construct_client_service_instance", construct)
     client = ServiceClient(SERVICE, Codec({}))
-    task = asyncio.create_task(client.run(FakeServiceDiscovery()))
+    task = asyncio.create_task(client.run(service_discovery))
     while instance.on_event is None:
         await asyncio.sleep(0)
     yield client, instance
@@ -118,6 +199,33 @@ def error_logs() -> Iterator[list[str]]:
     sink_id = logger.add(lambda message: messages.append(message.record["message"]), level="ERROR")
     yield messages
     logger.remove(sink_id)
+
+
+@pytest.fixture
+async def loopback_sd(monkeypatch: pytest.MonkeyPatch, udp_sockets: Callable[[], socket.socket]) -> AsyncIterator[LoopbackSd]:
+    monkeypatch.setattr(service_client, "INTERFACE_IP", LOOPBACK)
+    monkeypatch.setattr(service_client, "SERVICE_FIND_TIMEOUT_S", SHORT_TIMEOUT_S)
+    loop = asyncio.get_running_loop()
+    ecu = udp_sockets()
+    sd_port = udp_sockets().getsockname()[1]
+    service_discovery = ServiceDiscoveryProtocol(SD_MULTICAST_GROUP, LOOPBACK, sd_port)
+    sd_transport, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, sock=udp_sockets())
+    service_discovery.unicast_transport = sd_transport
+    client = ServiceClient(replace(SERVICE, client_port=0), Codec({}))
+    running_client = asyncio.create_task(client.run(service_discovery))
+    while not service_discovery.attached_observers:
+        await asyncio.sleep(0)
+
+    def deliver(sd_header: Any) -> None:
+        service_discovery.datagram_received(sd_header.to_buffer(), (LOOPBACK, sd_port))
+
+    yield LoopbackSd(client, ecu, deliver, itertools.count(1))
+    running_client.cancel()
+    await running_client
+    # ServiceClient leaves these to process exit: the stored offers' timeout tasks and the client's SOME/IP socket.
+    await client._instance._offered_services.clear()
+    client._instance._someip_endpoint.shutdown()
+    sd_transport.close()
 
 
 async def test_should_send_queued_commands_in_arrival_order_when_the_ecu_appears_between_polls(running: tuple[ServiceClient, FakeInstance]):
@@ -222,38 +330,189 @@ async def test_should_log_a_decode_error_once_when_an_event_stays_undecodable(
     assert error_logs == expected
 
 
-async def test_should_send_nothing_when_the_ecu_sends_a_stop_offer(
-    monkeypatch: pytest.MonkeyPatch, udp_sockets: Callable[[], socket.socket]
-):
+async def test_should_send_nothing_when_the_ecu_sends_a_stop_offer(loopback_sd: LoopbackSd):
     # given
-    monkeypatch.setattr(service_client, "INTERFACE_IP", LOOPBACK)
-    monkeypatch.setattr(service_client, "SERVICE_FIND_TIMEOUT_S", SHORT_TIMEOUT_S)
-    loop = asyncio.get_running_loop()
-    ecu = udp_sockets()
-    sd_port = udp_sockets().getsockname()[1]
-    service_discovery = ServiceDiscoveryProtocol(SD_MULTICAST_GROUP, LOOPBACK, sd_port)
-    sd_transport, _ = await loop.create_datagram_endpoint(lambda: DatagramAdapter(target=None), sock=udp_sockets())
-    service_discovery.unicast_transport = sd_transport
-    client = ServiceClient(replace(SERVICE, client_port=0), Codec({}))
-    running_client = asyncio.create_task(client.run(service_discovery))
-    while not service_discovery.attached_observers:
-        await asyncio.sleep(0)
-    offer = SdService(
-        SERVICE.id, 1, SERVICE.major_version, 0, OFFER_TTL_S, (IPv4Address(LOOPBACK), ecu.getsockname()[1]), TransportLayerProtocol.UDP
-    )
-    service_discovery.datagram_received(build_offer_service_sd_header([offer], 1, True).to_buffer(), (LOOPBACK, sd_port))
-    service_discovery.datagram_received(build_stop_offer_service_sd_header([offer], 2, True).to_buffer(), (LOOPBACK, sd_port))
+    loopback_sd.send_offer(loopback_sd.offer())
+    loopback_sd.send_stop_offer(loopback_sd.offer())
     expected = ("ServoService (0x0203): ECU not found within 0.2s, command not sent", False)
 
     # when
     with pytest.raises(EcuOfflineError) as error:
-        await client.call(METHOD, OPEN)
-    running_client.cancel()
-    await running_client
-    sd_transport.close()
+        await loopback_sd.client.call(METHOD, OPEN)
 
     # then
-    assert (str(error.value), received_anything(ecu)) == expected
+    assert (str(error.value), received_anything(loopback_sd.ecu)) == expected
+
+
+async def test_should_send_the_command_again_when_the_ecu_offers_the_service_again_after_a_stop_offer(loopback_sd: LoopbackSd):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer())
+    loopback_sd.send_stop_offer(loopback_sd.offer())
+    loopback_sd.send_offer(loopback_sd.offer())
+    expected = True
+
+    # when
+    await call_briefly(loopback_sd.client)
+
+    # then
+    assert received_anything(loopback_sd.ecu) == expected
+
+
+async def test_should_send_only_to_the_new_endpoint_when_the_ecu_restarts_on_another_port_after_each_stop_offer(
+    loopback_sd: LoopbackSd, udp_sockets: Callable[[], socket.socket]
+):
+    # given
+    ecus = [loopback_sd.ecu] + [udp_sockets() for _ in range(ECU_RESTARTS)]
+    loopback_sd.send_offer(loopback_sd.offer())
+    expected = [False] + [True] * ECU_RESTARTS
+
+    # when
+    # With one restart the stale offer only sometimes wins the call, so the test restarts several times in a row.
+    for stopped, restarted in itertools.pairwise(ecus):
+        loopback_sd.send_stop_offer(loopback_sd.offer(port=stopped.getsockname()[1]))
+        loopback_sd.send_offer(loopback_sd.offer(port=restarted.getsockname()[1]))
+        await call_briefly(loopback_sd.client)
+
+    # then
+    assert [received_anything(ecu) for ecu in ecus] == expected
+
+
+@pytest.mark.parametrize(
+    "other_offer",
+    [
+        {"instance_id": OTHER_INSTANCE_ID},
+        {"major_version": SERVICE.major_version + 1},
+        {"minor_version": OTHER_MINOR_VERSION},
+    ],
+)
+async def test_should_keep_sending_when_another_instance_or_version_of_the_service_stops_its_offer(
+    loopback_sd: LoopbackSd, other_offer: dict[str, int]
+):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer())
+    loopback_sd.send_stop_offer(loopback_sd.offer(**other_offer))
+    expected = True
+
+    # when
+    await call_briefly(loopback_sd.client)
+
+    # then
+    assert received_anything(loopback_sd.ecu) == expected
+
+
+@pytest.mark.parametrize(
+    "other_offer",
+    [
+        {"instance_id": OTHER_INSTANCE_ID},
+        {"major_version": SERVICE.major_version + 1},
+        {"minor_version": OTHER_MINOR_VERSION},
+    ],
+)
+async def test_should_send_nothing_when_only_an_offer_the_client_cannot_use_follows_a_stop_offer(
+    loopback_sd: LoopbackSd, other_offer: dict[str, int]
+):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer())
+    loopback_sd.send_stop_offer(loopback_sd.offer())
+    loopback_sd.send_offer(loopback_sd.offer(port=OTHER_ECU_PORT, **other_offer))
+    expected = False
+
+    # when
+    await call_briefly(loopback_sd.client)
+
+    # then
+    assert received_anything(loopback_sd.ecu) == expected
+
+
+async def test_should_send_nothing_when_the_loop_is_busy_before_someipy_stores_the_offer_the_stop_offer_stopped(loopback_sd: LoopbackSd):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer())
+    loopback_sd.send_stop_offer(loopback_sd.offer())
+    time.sleep(BUSY_LOOP_S)
+    loopback_sd.send_offer(loopback_sd.offer(instance_id=OTHER_INSTANCE_ID, port=OTHER_ECU_PORT))
+    expected = False
+
+    # when
+    await call_briefly(loopback_sd.client)
+
+    # then
+    assert received_anything(loopback_sd.ecu) == expected
+
+
+async def test_should_send_nothing_when_the_stop_offer_arrives_after_the_command_was_checked_but_before_it_is_sent(
+    loopback_sd: LoopbackSd,
+):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer())
+    await asyncio.sleep(SD_SETTLE_S)
+    expected = False
+
+    # when
+    call = asyncio.create_task(loopback_sd.client.call(METHOD, OPEN))
+    asyncio.get_running_loop().call_soon(loopback_sd.send_stop_offer, loopback_sd.offer())
+    await finish_briefly(call)
+
+    # then
+    assert received_anything(loopback_sd.ecu) == expected
+
+
+async def test_should_refuse_the_command_when_the_stopped_offer_expires_in_the_step_the_command_starts(
+    monkeypatch: pytest.MonkeyPatch, running: tuple[ServiceClient, FakeInstance], service_discovery: FakeServiceDiscovery
+):
+    # given
+    client, instance = running
+    monkeypatch.setattr(service_client, "SERVICE_FIND_TIMEOUT_S", SHORT_TIMEOUT_S)
+    offer = SdService(
+        SERVICE.id, 1, SERVICE.major_version, 0, EXPIRING_OFFER_TTL_S, (IPv4Address(LOOPBACK), OTHER_ECU_PORT), TransportLayerProtocol.UDP
+    )
+    await instance._offered_services.add(offer)
+    for observer in service_discovery.observers:
+        observer.handle_offer_service(replace(offer, ttl=0))
+    await asyncio.sleep(0)
+    loop = asyncio.get_running_loop()
+    expires = loop.time() + EXPIRING_OFFER_TTL_S
+    loop.call_at(expires - LOOP_STALL_S / 2, time.sleep, LOOP_STALL_S)
+    started: asyncio.Future[asyncio.Task[Any]] = loop.create_future()
+    loop.call_at(expires + START_AFTER_EXPIRY_S, lambda: started.set_result(asyncio.create_task(client.call(METHOD, OPEN))))
+    expected = ("ServoService (0x0203): ECU not found within 0.2s, command not sent", [])
+
+    # when
+    with pytest.raises(EcuOfflineError) as error:
+        await (await started)
+
+    # then
+    assert (str(error.value), instance.sent) == expected
+
+
+async def test_should_take_event_values_again_when_the_ecu_offers_the_service_again_after_a_stop_offer(loopback_sd: LoopbackSd):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer())
+    loopback_sd.send_subscribe_ack()
+    loopback_sd.send_stop_offer(loopback_sd.offer())
+    loopback_sd.send_offer(loopback_sd.offer())
+    await asyncio.sleep(SD_SETTLE_S)
+    loopback_sd.send_subscribe_ack()
+    client_address = loopback_sd.client._instance._someip_endpoint._transport.get_extra_info("sockname")
+    expected = OPEN
+
+    # when
+    loopback_sd.ecu.sendto(make_notification(bytes([OPEN])), client_address)
+    await asyncio.sleep(SD_SETTLE_S)
+
+    # then
+    assert loopback_sd.client.value(EVENT.slug) == expected
+
+
+async def call_briefly(client: ServiceClient) -> None:
+    await finish_briefly(asyncio.create_task(client.call(METHOD, OPEN)))
+
+
+async def finish_briefly(call: asyncio.Task[Any]) -> None:
+    # Long enough for the command to go out, without waiting for a reply that the fake ECU never sends.
+    await asyncio.sleep(SHORT_TIMEOUT_S)
+    call.cancel()
+    with suppress(asyncio.CancelledError, EcuOfflineError):
+        await call
 
 
 def received_anything(udp_socket: socket.socket) -> bool:
@@ -262,3 +521,18 @@ def received_anything(udp_socket: socket.socket) -> bool:
     except BlockingIOError:
         return False
     return True
+
+
+def make_notification(payload: bytes) -> bytes:
+    header = SomeIpHeader(
+        service_id=SERVICE.id,
+        method_id=EVENT.id,
+        length=len(payload) + SOMEIP_HEADER_AFTER_LENGTH_BYTES,
+        client_id=0,
+        session_id=1,
+        protocol_version=SOMEIP_PROTOCOL_VERSION,
+        interface_version=SERVICE.major_version,
+        message_type=MessageType.NOTIFICATION.value,
+        return_code=0,
+    )
+    return header.to_buffer() + payload

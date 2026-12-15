@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import ipaddress
 from typing import Any
 
@@ -45,7 +46,9 @@ class ServiceClient:
         self._start_error: Exception | None = None
         self._undecodable: set[str] = set()
         self._send_lock = asyncio.Lock()
-        self._offer_stopped = False
+        # Stop offers with TTL 0, so an offer matches one when its TTL is set to 0. Each future is done once
+        # someipy has stored every offer it received before that stop offer.
+        self._stopped_offers: dict[Any, asyncio.Future[None]] = {}
 
     def value(self, event_slug: str) -> Any:
         return self._values[event_slug]
@@ -56,10 +59,10 @@ class ServiceClient:
         try:
             return await reply
         except RuntimeError as error:
-            # The ECU can stop offering the service between the check in _send and the call task's first step.
+            # The ECU's offer can time out between the check in _send and the call task's first step.
             if SOMEIPY_NOT_FOUND not in str(error):
                 raise
-            raise EcuOfflineError(f"{self.spec.name} (0x{self.spec.id:04x}): ECU went offline, command not sent") from error
+            raise EcuOfflineError(_went_offline(self.spec)) from error
 
     async def run(self, service_discovery: Any) -> None:
         try:
@@ -78,16 +81,42 @@ class ServiceClient:
         # (e.g. ABORT) must not fire when the ECU comes back minutes afterwards.
         try:
             async with asyncio.timeout(SERVICE_FIND_TIMEOUT_S), self._send_lock:
-                while not self._instance or self._offer_stopped or not self._instance.service_found():
+                while not await self._ready_to_send():
                     self._raise_if_not_started()
                     await asyncio.sleep(FIND_POLL_INTERVAL_S)
                 # The lock hands over in arrival order. call_method sends before its first await, and this task's
                 # first step is scheduled before the next waiter wakes, so commands reach the ECU in FIFO order.
-                return asyncio.create_task(self._instance.call_method(method_id, payload))
+                return asyncio.create_task(self._call_unless_stopped(method_id, payload))
         except TimeoutError as error:
             raise EcuOfflineError(
                 f"{self.spec.name} (0x{self.spec.id:04x}): ECU not found within {SERVICE_FIND_TIMEOUT_S}s, command not sent"
             ) from error
+
+    async def _ready_to_send(self) -> bool:
+        if not self._instance:
+            return False
+        await self._forget_stopped_offers()
+        return bool(self._instance.service_found()) and not self._stopped_offer_stored()
+
+    async def _forget_stopped_offers(self) -> None:
+        # someipy's handle_stop_offer_service cannot do this: SdService equality includes the TTL, so the stop offer
+        # (TTL 0) never matches the stored offer (TTL 30), which stays "found" and keeps its endpoint for call_method.
+        # The store's own remove is used because it waits for the offer's timeout task, whose late cleanup would
+        # otherwise drop an equal offer stored again in the meantime. remove returns without yielding, and leaves the
+        # offer stored, when that task has just finished, so this makes one pass and _send polls again.
+        offers = self._instance._offered_services
+        for offer in [stored.value for stored in offers.values if _as_stop_offer(stored.value) in self._stopped_offers]:
+            await offers.remove(offer)
+
+    def _stopped_offer_stored(self) -> bool:
+        return any(_as_stop_offer(stored.value) in self._stopped_offers for stored in self._instance._offered_services.values)
+
+    async def _call_unless_stopped(self, method_id: int, payload: bytes) -> MethodResult:
+        # A stop offer can arrive after _send checked, and call_method would still pick its stored offer.
+        # call_method sends before its first await, so nothing can arrive between this check and the send.
+        if self._stopped_offer_stored():
+            raise EcuOfflineError(_went_offline(self.spec))
+        return await self._instance.call_method(method_id, payload)
 
     def _raise_if_not_started(self) -> None:
         if self._start_error is not None:
@@ -125,14 +154,33 @@ class ServiceClient:
         if self._instance:
             await self._instance.close()
 
-    def _on_offer(self, offered_service: Any) -> bool:
+    def _on_offer(self, offered_service: Any) -> None:
+        self._forget_unneeded_stop_offers()
+        if offered_service.ttl != STOP_OFFER_TTL:
+            self._stopped_offers.pop(_as_stop_offer(offered_service), None)
+            self._instance.handle_offer_service(offered_service)
+            return
         if offered_service.service_id != self.spec.id:
-            return True
-        self._offer_stopped = offered_service.ttl == STOP_OFFER_TTL
-        if self._offer_stopped:
+            return
+        # The offer it stops may still be on its way into someipy's store, so it is removed before each send instead.
+        # someipy stores an offer in a task created when the offer arrives; a callback queued now runs after that
+        # task's first step, by which time the offer is stored, or an equal one still is while it replaces it.
+        loop = asyncio.get_running_loop()
+        offers_stored = loop.create_future()
+        loop.call_soon(offers_stored.set_result, None)
+        self._stopped_offers[offered_service] = offers_stored
+        if (offered_service.service_id, offered_service.instance_id) == (self.spec.id, INSTANCE_ID):
             logger.warning("{} (0x{:04x}): ECU stopped offering the service", self.spec.name, self.spec.id)
-            self._instance.handle_stop_offer_service(offered_service)
-        return not self._offer_stopped
+        self._instance.handle_stop_offer_service(offered_service)
+
+    def _forget_unneeded_stop_offers(self) -> None:
+        # A stop offer is still needed while its offer is stored, or may yet be stored, in someipy.
+        stored = {_as_stop_offer(entry.value) for entry in self._instance._offered_services.values}
+        self._stopped_offers = {
+            stop_offer: offers_stored
+            for stop_offer, offers_stored in self._stopped_offers.items()
+            if stop_offer in stored or not offers_stored.done()
+        }
 
     def _on_event(self, message: SomeIpMessage) -> None:
         event = self._events_by_id.get(message.header.method_id)
@@ -150,6 +198,14 @@ class ServiceClient:
         self._undecodable.discard(event.slug)
 
 
+def _went_offline(spec: ServiceSpec) -> str:
+    return f"{spec.name} (0x{spec.id:04x}): ECU went offline, command not sent"
+
+
+def _as_stop_offer(offered_service: Any) -> Any:
+    return dataclasses.replace(offered_service, ttl=STOP_OFFER_TTL)
+
+
 def _scaled(event: EventSpec, value: Any) -> Any:
     if event.divisor is None or value is None:
         return value
@@ -157,15 +213,14 @@ def _scaled(event: EventSpec, value: Any) -> Any:
 
 
 class _StopOfferAware:
-    # The pinned someipy hands a StopOffer to handle_offer_service as an ordinary offer, so the service stays
-    # "found" until the last offer's TTL runs out and the client subscribes again. Catch it here instead.
+    # The pinned someipy hands a StopOffer to handle_offer_service as an ordinary offer, which would store it
+    # and subscribe again, and never calls handle_stop_offer_service. Catch it here instead.
     def __init__(self, instance: Any, client: ServiceClient):
         self._instance = instance
         self._client = client
 
     def handle_offer_service(self, offered_service: Any) -> None:
-        if self._client._on_offer(offered_service):
-            self._instance.handle_offer_service(offered_service)
+        self._client._on_offer(offered_service)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._instance, name)
