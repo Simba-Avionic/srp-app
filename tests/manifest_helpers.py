@@ -68,3 +68,19 @@ def raw_short_type(type_name: str) -> str:
 
 def raw_payload_type(entry: dict[str, Any], direction: str) -> str:
     return raw_short_type(entry.get("data_structure", {}).get(direction, {}).get("type", VOID))
+
+
+def scenario_mismatches(scenario: dict[str, list[dict[str, Any]]]) -> list[str]:
+    events = {(spec.name, event_spec.name): event_spec for spec in services() for event_spec in spec.events}
+    mismatches: list[str] = []
+    for service_name, entries in scenario.items():
+        for entry in entries:
+            where = f"{service_name}.{entry['event']}"
+            event_spec = events.get((service_name, entry["event"]))
+            if event_spec is None:
+                mismatches.append(f"{where}: {MANIFEST_PATH.name} has no such event")
+                continue
+            fields = [field for field, _ in manifest().structs.get(event_spec.type, ())]
+            if fields and list(entry["value"]) != fields:
+                mismatches.append(f"{where}: the scenario sends fields {list(entry['value'])}, the definition has {fields}")
+    return mismatches

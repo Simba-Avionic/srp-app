@@ -3,7 +3,11 @@ from __future__ import annotations
 import pytest
 
 from tests import manifest_helpers
-from tests.manifest_helpers import raw_payload_type, read_raw_definition
+from tests.e2e_web.conftest import E2E_TELEMETRY_SCENARIO
+from tests.integration.test_csv_durability import CSV_TEST_SCENARIO
+from tests.integration.test_safety_and_failure_modes import SAFETY_SCENARIO
+from tests.integration.test_socketio_events_someip import HAND_WRITTEN_TELEMETRY_SCENARIO
+from tests.manifest_helpers import raw_payload_type, read_raw_definition, scenario_mismatches
 
 pytestmark = pytest.mark.unit
 
@@ -33,6 +37,7 @@ ENV_APP_SCALING = {
     ("EnvAppFc", "newIMUEvent"): (None, None),
 }
 ENV_APP_SERVICES = frozenset(service_name for service_name, _ in ENV_APP_SCALING)
+HAND_WRITTEN_SCENARIOS = (HAND_WRITTEN_TELEMETRY_SCENARIO, CSV_TEST_SCENARIO, SAFETY_SCENARIO, E2E_TELEMETRY_SCENARIO)
 
 
 def test_should_list_every_definition_service_method_and_event_when_reading_the_manifest():
@@ -108,3 +113,14 @@ def test_should_scale_the_env_app_events_by_the_pinned_divisors_when_reading_the
 
     # then
     assert scaled == expected
+
+
+def test_should_name_only_defined_events_and_struct_fields_when_a_test_scenario_is_written_by_hand():
+    # given
+    expected: list[str] = []
+
+    # when
+    mismatches = [mismatch for scenario in HAND_WRITTEN_SCENARIOS for mismatch in scenario_mismatches(scenario)]
+
+    # then
+    assert mismatches == expected
