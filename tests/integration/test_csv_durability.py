@@ -10,21 +10,24 @@ from __future__ import annotations
 import ast
 import asyncio
 import csv
-from datetime import datetime
 import io
 import json
 import os
-from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
 import time
-from typing import Any, Callable, Iterator
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 import socketio
 
+from tests import manifest_helpers
 from tests.conftest import LiveSomeIpStack, start_live_someip_stack
 from tests.harness import SrpBackendProcess, SrpSimulatorProcess
 
@@ -33,46 +36,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.csv, pytest.mark.someip]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPO_DATA_CSV = REPO_ROOT / "desktop" / "data" / "csv" / "data.csv"
 
-EXPECTED_CSV_COLUMNS: tuple[str, ...] = (
-    "timestamp",
-    "fcfileloggerapp_loggingstate",
-    "engineservice_currentmode",
-    "envapp_newboardtempevent1",
-    "envapp_newboardtempevent2",
-    "envapp_newboardtempevent3",
-    "envapp_newchamberpressevent1",
-    "envapp_newoxidizerpressevent",
-    "envapp_newpressurefeedpressevent",
-    "envapp_newtempevent_1",
-    "envapp_newtempevent_2",
-    "envapp_newtempevent_3",
-    "secenvapp_newboardtempevent1",
-    "secenvapp_newboardtempevent2",
-    "secenvapp_newboardtempevent3",
-    "secenvapp_newchamberpressevent2",
-    "secenvapp_newchamberpressevent3",
-    "secenvapp_newethanolpressevent",
-    "servoservice_newoxidizerdumpvalveevent",
-    "servoservice_newoxidizermainvalveevent",
-    "servoservice_newoxidizerventvalveevent",
-    "servoservice_newpressurefeedmainevent",
-    "servoservice_newpressurefeedventevent",
-    "secservoservice_newethanolmainvalveevent",
-    "secservoservice_newethanolventvalveevent",
-    "sysstatservice_newsystemusage",
-    "envappfc_newbme280event",
-    "envappfc_newboardtempevent_1",
-    "envappfc_newboardtempevent_2",
-    "envappfc_newboardtempevent_3",
-    "envappfc_newimuevent",
-    "recoveryservice_newparachutestatusevent",
-    "gpsservice_gpsrmcstatusevent",
-    "gpsservice_gpsstatusevent",
-    "gpsservice_gpsvtgstatusevent",
-    "primerservice_primestatusevent",
-    "fcsysstatservice_newsystemusage",
-    "mainservice_currentmodestatusevent",
-)
+EXPECTED_CSV_COLUMNS: tuple[str, ...] = tuple(manifest_helpers.csv_columns())
+
+ROTATED_CSV_NAME = re.compile(r"data_\d{8}_\d{6}_\d{6}\.csv")
 
 CSV_TEST_SCENARIO: dict[str, list[dict[str, Any]]] = {
     "EngineService": [
@@ -200,21 +166,25 @@ async def _wait_for_live_telemetry(base_url: str, timeout: float = 12.0) -> None
     server_errors: list[tuple[str, Any]] = []
 
     for ns, ev in checks:
+
         def _make_handler(key: tuple[str, str]):
             async def _handler(payload: Any) -> None:
                 if isinstance(payload, dict) and payload.get("response") is not None:
                     populated.add(key)
                 any_update.set()
+
             return _handler
 
         client.on(ev, _make_handler((ns, ev)), namespace=ns)
 
     namespaces = sorted({ns for ns, _ in checks})
     for ns in namespaces:
+
         def _make_err(ns_name: str):
             async def _on_err(payload: Any) -> None:
                 server_errors.append((ns_name, payload))
                 any_update.set()
+
             return _on_err
 
         client.on("event_error", _make_err(ns), namespace=ns)
@@ -233,15 +203,12 @@ async def _wait_for_live_telemetry(base_url: str, timeout: float = 12.0) -> None
                 await client.emit(ev, "Requesting event data", namespace=ns)
             try:
                 await asyncio.wait_for(any_update.wait(), timeout=0.5)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             if len(populated) < len(checks):
                 await asyncio.sleep(0.15)
         if len(populated) < len(checks):
-            raise TimeoutError(
-                f"Timed out waiting for live telemetry before CSV test; "
-                f"missing {set(checks) - populated}"
-            )
+            raise TimeoutError(f"Timed out waiting for live telemetry before CSV test; missing {set(checks) - populated}")
     finally:
         if client.connected:
             await client.disconnect()
@@ -262,9 +229,7 @@ async def _wait_for_row_count(
         if last_status.get("row_count", 0) >= min_rows:
             return last_status
         await asyncio.sleep(0.1)
-    raise TimeoutError(
-        f"Timed out waiting for CSV row_count >= {min_rows}; last status: {last_status!r}"
-    )
+    raise TimeoutError(f"Timed out waiting for CSV row_count >= {min_rows}; last status: {last_status!r}")
 
 
 @pytest.fixture(scope="class")
@@ -285,9 +250,7 @@ def csv_live_stack(
 class TestCsvRecordingLifecycle:
     """Full lifecycle tests for /save/* against a live SOME/IP telemetry stream."""
 
-    async def test_idle_stop_and_reset_without_csv_succeed_cleanly(
-        self, csv_live_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_idle_stop_and_reset_without_csv_succeed_cleanly(self, csv_live_stack: LiveSomeIpStack) -> None:
         """Edge cases: POST /save/stop when idle and POST /save/reset when no CSV exists."""
         async with httpx.AsyncClient(base_url=csv_live_stack.base_url, timeout=15.0) as client:
             # Ensure clean idle state first
@@ -311,9 +274,7 @@ class TestCsvRecordingLifecycle:
             assert missing_reset.json()["status"] == "CSV file reset"
             assert not csv_live_stack.csv_path.exists()
 
-    async def test_full_csv_lifecycle_durability_cadence_escaping_and_concurrency(
-        self, csv_live_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_full_csv_lifecycle_durability_cadence_escaping_and_concurrency(self, csv_live_stack: LiveSomeIpStack) -> None:
         base_url = csv_live_stack.base_url
         csv_path = csv_live_stack.csv_path
         repo_csv_before = _snapshot_repo_csv()
@@ -384,8 +345,7 @@ class TestCsvRecordingLifecycle:
                 assert snap_header[0] == "timestamp"
                 for row_idx, row in enumerate(rows_snap[1:]):
                     assert len(row) == len(snap_header), (
-                        f"Concurrent /save/data torn row {row_idx}: "
-                        f"{len(row)} cols != header {len(snap_header)}"
+                        f"Concurrent /save/data torn row {row_idx}: {len(row)} cols != header {len(snap_header)}"
                     )
                     datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S.%f")
 
@@ -418,35 +378,25 @@ class TestCsvRecordingLifecycle:
 
             timestamps: list[datetime] = []
             for idx, row in enumerate(data_rows):
-                assert len(row) == len(header), (
-                    f"Row {idx} has {len(row)} cols != header {len(header)} cols"
-                )
+                assert len(row) == len(header), f"Row {idx} has {len(row)} cols != header {len(header)} cols"
                 ts = datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S.%f")
                 timestamps.append(ts)
 
             # Strict monotonicity across EVERY row + real cadence (~10 Hz)
             intervals: list[float] = []
             for earlier, later in zip(timestamps, timestamps[1:]):
-                assert later > earlier, (
-                    f"Timestamps not strictly increasing: {earlier} -> {later}"
-                )
+                assert later > earlier, f"Timestamps not strictly increasing: {earlier} -> {later}"
                 intervals.append((later - earlier).total_seconds())
 
-            assert timestamps[-1] > timestamps[0], (
-                f"All CSV timestamps were identical: {timestamps[0]}"
-            )
+            assert timestamps[-1] > timestamps[0], f"All CSV timestamps were identical: {timestamps[0]}"
             median_dt = statistics.median(intervals)
             assert 0.07 <= median_dt <= 0.35, (
-                f"Expected ~10 Hz CSV cadence (median dt in [0.07, 0.35]s), "
-                f"got median={median_dt:.4f}s (intervals={intervals})"
+                f"Expected ~10 Hz CSV cadence (median dt in [0.07, 0.35]s), got median={median_dt:.4f}s (intervals={intervals})"
             )
 
             col_idx = {name: i for i, name in enumerate(header)}
             missing_cols = set(EXPECTED_CSV_COLUMNS) - set(header)
-            assert not missing_cols, (
-                f"Flight CSV is missing expected columns (dropped service/getter?): "
-                f"{sorted(missing_cols)}"
-            )
+            assert not missing_cols, f"Flight CSV is missing expected columns (dropped service/getter?): {sorted(missing_cols)}"
             assert len(header) >= len(EXPECTED_CSV_COLUMNS)
 
             # Verify live scaled telemetry, ethanol valves, parachute, FC services,
@@ -463,25 +413,18 @@ class TestCsvRecordingLifecycle:
             assert int(last_row[col_idx["primerservice_primestatusevent"]]) == 1
             assert int(last_row[col_idx["mainservice_currentmodestatusevent"]]) == 3
             assert int(last_row[col_idx["fcfileloggerapp_loggingstate"]]) == 1
-            assert ast.literal_eval(
-                last_row[col_idx["envappfc_newbme280event"]]
-            ) == pytest.approx([22.5, 48.0, 150.25], rel=1e-4)
-            assert ast.literal_eval(
-                last_row[col_idx["fcsysstatservice_newsystemusage"]]
-            ) == pytest.approx([35.5, 21.25, 60.0], rel=1e-4)
+            assert ast.literal_eval(last_row[col_idx["envappfc_newbme280event"]]) == pytest.approx([22.5, 48.0, 150.25], rel=1e-4)
+            assert ast.literal_eval(last_row[col_idx["fcsysstatservice_newsystemusage"]]) == pytest.approx([35.5, 21.25, 60.0], rel=1e-4)
 
             # Falsy 0 / 0.0 / None formatting assertions
             assert last_row[col_idx["servoservice_newoxidizerventvalveevent"]] == "0", (
-                f"Expected '0' for closed valve int 0, got "
-                f"{last_row[col_idx['servoservice_newoxidizerventvalveevent']]!r}"
+                f"Expected '0' for closed valve int 0, got {last_row[col_idx['servoservice_newoxidizerventvalveevent']]!r}"
             )
             assert last_row[col_idx["envapp_newtempevent_3"]] == "0.0", (
-                f"Expected '0.0' for 0.0 degC temp, got "
-                f"{last_row[col_idx['envapp_newtempevent_3']]!r}"
+                f"Expected '0.0' for 0.0 degC temp, got {last_row[col_idx['envapp_newtempevent_3']]!r}"
             )
             assert last_row[col_idx["envapp_newboardtempevent1"]] == "", (
-                f"Expected '' for uninitialized None cell, got "
-                f"{last_row[col_idx['envapp_newboardtempevent1']]!r}"
+                f"Expected '' for uninitialized None cell, got {last_row[col_idx['envapp_newboardtempevent1']]!r}"
             )
 
             # GPSService list cell escaping: parsed cleanly without shifting column counts
@@ -499,11 +442,11 @@ class TestCsvRecordingLifecycle:
             downloaded_rows = list(csv.reader(io.StringIO(download_resp.text)))
             assert len(downloaded_rows) == len(rows)
             assert all(len(r) == len(header) for r in downloaded_rows)
-            assert ast.literal_eval(
-                downloaded_rows[-1][col_idx["gpsservice_gpsstatusevent"]]
-            ) == pytest.approx([52.2297, 21.0122, 125.5], rel=1e-5)
+            assert ast.literal_eval(downloaded_rows[-1][col_idx["gpsservice_gpsstatusevent"]]) == pytest.approx(
+                [52.2297, 21.0122, 125.5], rel=1e-5
+            )
 
-            # 7. Reset after stop deletes file and resets first_write cleanly
+            # 7. Reset after stop deletes the file
             reset_after = await client.post("/save/reset")
             assert reset_after.status_code == 200
             assert reset_after.json()["status"] == "CSV file reset"
@@ -519,25 +462,14 @@ class TestCsvRecordingLifecycle:
             assert len(fresh_rows) >= 4
             assert fresh_rows[0] == header
             header_occurrences = sum(1 for r in fresh_rows if r and r[0] == "timestamp")
-            assert header_occurrences == 1, (
-                f"Expected exactly 1 header after reset + restart, found {header_occurrences}"
-            )
+            assert header_occurrences == 1, f"Expected exactly 1 header after reset + restart, found {header_occurrences}"
 
         # Verify repo desktop/data/csv/data.csv was NEVER modified
         repo_csv_after = _snapshot_repo_csv()
-        assert repo_csv_after == repo_csv_before, (
-            "Test unexpectedly modified repo desktop/data/csv/data.csv!"
-        )
+        assert repo_csv_after == repo_csv_before, "Test unexpectedly modified repo desktop/data/csv/data.csv!"
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN CSV GAP: ApogeeDetectService, RadioService, FcRadioService, and FileLoggerApp are omitted from save_to_file managers list",
-    )
-    async def test_csv_includes_apogee_radio_fcradio_and_filelogger_columns(
-        self, csv_live_stack: LiveSomeIpStack
-    ) -> None:
-        """Target rewrite contract: CSV should record telemetry from all 17 services (including FcRadioService)."""
+    async def test_csv_header_has_a_column_for_every_manifest_event_in_id_order(self, csv_live_stack: LiveSomeIpStack) -> None:
+        """CSV columns: timestamp, then <service slug>_<event slug> for every event, services and events by id."""
         async with httpx.AsyncClient(base_url=csv_live_stack.base_url, timeout=10.0) as client:
             if not csv_live_stack.csv_path.exists():
                 start_resp = await client.post("/save/start")
@@ -554,11 +486,7 @@ class TestCsvRecordingLifecycle:
 
         if not rows:
             raise RuntimeError("CSV has no header row to inspect")
-        header = rows[0]
-        assert any(col.startswith("apogeedetectservice_") for col in header)
-        assert any(col.startswith("radioservice_") for col in header)
-        assert any(col.startswith("fcradioservice_") for col in header)
-        assert any(col.startswith("fileloggerapp_") for col in header)
+        assert rows[0] == list(EXPECTED_CSV_COLUMNS)
 
 
 def test_csv_format_value_handles_zero_false_and_none_in_isolation(tmp_path: Path) -> None:
@@ -635,9 +563,7 @@ async def test_clean_backend_shutdown_while_recording_flushes_valid_csv(
     with csv_path.open("r", encoding="utf-8", newline="") as f:
         rows = list(csv.reader(f))
 
-    assert len(rows) >= rows_before_stop + 1, (
-        f"Expected header + >= {rows_before_stop} flushed rows after shutdown, got {len(rows)}"
-    )
+    assert len(rows) >= rows_before_stop + 1, f"Expected header + >= {rows_before_stop} flushed rows after shutdown, got {len(rows)}"
     header = rows[0]
     data_rows = rows[1:]
     assert header[0] == "timestamp"
@@ -645,45 +571,28 @@ async def test_clean_backend_shutdown_while_recording_flushes_valid_csv(
 
     timestamps: list[datetime] = []
     for idx, row in enumerate(data_rows):
-        assert len(row) == len(header), (
-            f"Corrupt/truncated row {idx} after shutdown: {len(row)} cols != {len(header)}"
-        )
+        assert len(row) == len(header), f"Corrupt/truncated row {idx} after shutdown: {len(row)} cols != {len(header)}"
         timestamps.append(datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S.%f"))
 
     for earlier, later in zip(timestamps, timestamps[1:]):
-        assert later > earlier, (
-            f"Timestamps not strictly increasing after shutdown: {earlier} -> {later}"
-        )
+        assert later > earlier, f"Timestamps not strictly increasing after shutdown: {earlier} -> {later}"
 
     # Verify lifespan shutdown executed stop_collecting(), awaited save_task exit,
     # and flushed loguru logs cleanly with zero tracebacks.
     backend_logs = backend.read_logs()
     app_logs = backend.read_app_logs()
-    assert "Application shutdown complete" in backend_logs, (
-        f"Expected clean uvicorn shutdown in backend.log:\n{backend_logs[-2000:]}"
-    )
+    assert "Application shutdown complete" in backend_logs, f"Expected clean uvicorn shutdown in backend.log:\n{backend_logs[-2000:]}"
     assert "Save task finished, collect_data_flag reset to False" in app_logs, (
         f"Expected save_task graceful finish log in app_*.log:\n{app_logs[-2000:]}"
     )
-    assert "Stopped collecting data" in app_logs, (
-        f"Expected lifespan stop_collecting() log in app_*.log:\n{app_logs[-2000:]}"
-    )
-    assert "Traceback" not in backend_logs, (
-        f"Unexpected Traceback in backend.log during shutdown:\n{backend_logs[-2000:]}"
-    )
-    assert "Traceback" not in app_logs, (
-        f"Unexpected Traceback in app_*.log during shutdown:\n{app_logs[-2000:]}"
-    )
+    assert "Stopped collecting data" in app_logs, f"Expected lifespan stop_collecting() log in app_*.log:\n{app_logs[-2000:]}"
+    assert "Traceback" not in backend_logs, f"Unexpected Traceback in backend.log during shutdown:\n{backend_logs[-2000:]}"
+    assert "Traceback" not in app_logs, f"Unexpected Traceback in app_*.log during shutdown:\n{app_logs[-2000:]}"
 
     # Verify repo desktop/data/csv/data.csv was untouched
     assert _snapshot_repo_csv() == repo_csv_before
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="KNOWN CSV BUG: first_write defaults to True on backend restart, appending a duplicate header row mid-file into existing data.csv",
-)
 async def test_server_restart_with_existing_csv_does_not_duplicate_header(
     tmp_path: Path,
     sim_factory: Callable[..., SrpSimulatorProcess],
@@ -724,6 +633,46 @@ async def test_server_restart_with_existing_csv_does_not_duplicate_header(
         all_rows = list(csv.reader(f))
 
     header_rows = [i for i, row in enumerate(all_rows) if row and row[0] == "timestamp"]
-    assert header_rows == [0], (
-        f"Duplicate CSV header appended on restart at row indices {header_rows}"
-    )
+    assert header_rows == [0], f"Duplicate CSV header appended on restart at row indices {header_rows}"
+
+
+async def test_should_rotate_the_old_file_and_start_a_new_one_when_the_existing_header_differs(
+    tmp_path: Path,
+    sim_factory: Callable[..., SrpSimulatorProcess],
+    backend_factory: Callable[..., SrpBackendProcess],
+) -> None:
+    # given
+    csv_dir = tmp_path / "rotated_csv"
+    csv_dir.mkdir()
+    csv_path = csv_dir / "data.csv"
+    old_content = "timestamp,old_sensor_a,old_sensor_b\r\n2026-01-01 00:00:00.000000,11,22\r\n"
+    csv_path.write_text(old_content, encoding="utf-8", newline="")
+    sim_factory(scenario=CSV_TEST_SCENARIO, loop=True)
+    backend = backend_factory(csv_dir=csv_dir, log_dir=tmp_path / "rotated_backend_logs")
+    await _wait_for_live_telemetry(backend.base_url)
+    expected = {
+        "rotated file names match": [True],
+        "rotated content": [old_content],
+        "new header": list(EXPECTED_CSV_COLUMNS),
+        "header rows in new file": [0],
+        "engineservice_currentmode in last row": "2",
+    }
+
+    # when
+    async with httpx.AsyncClient(base_url=backend.base_url, timeout=15.0) as client:
+        await client.post("/save/start")
+        await _wait_for_row_count(client, min_rows=3)
+        await client.post("/save/stop")
+    rotated = sorted(path for path in csv_dir.iterdir() if path.name != csv_path.name)
+    with csv_path.open("r", encoding="utf-8", newline="") as csv_file:
+        new_rows = list(csv.reader(csv_file))
+    observed = {
+        "rotated file names match": [ROTATED_CSV_NAME.fullmatch(path.name) is not None for path in rotated],
+        "rotated content": [path.read_bytes().decode("utf-8") for path in rotated],
+        "new header": new_rows[0],
+        "header rows in new file": [index for index, row in enumerate(new_rows) if row and row[0] == "timestamp"],
+        "engineservice_currentmode in last row": new_rows[-1][new_rows[0].index("engineservice_currentmode")],
+    }
+
+    # then
+    assert observed == expected

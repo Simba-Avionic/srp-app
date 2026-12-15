@@ -4,10 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:desktop/data/services_config.dart';
+import 'package:desktop/data/system_model.dart';
 import 'package:desktop/widgets/method_widget.dart';
 
+import '../helpers/model_fixtures.dart';
 import '../helpers/test_reset.dart';
+
+const _service = 'TankService';
+const _slug = 'tankservice';
 
 void main() {
   setUp(() {
@@ -26,122 +30,221 @@ void main() {
     );
   }
 
+  Widget methodWidget(MethodDef method, http.Client client) {
+    return wrap(MethodWidget(
+      serviceName: _service,
+      serviceSlug: _slug,
+      method: method,
+      httpClient: client,
+    ));
+  }
+
+  /// Records request bodies and echoes the sent value back as the result.
+  MockClient echoClient(List<http.Request> requests) {
+    return MockClient((request) async {
+      requests.add(request);
+      final body = json.decode(request.body) as Map<String, dynamic>;
+      return http.Response(
+        json.encode({'result': body.isEmpty ? 'OK' : body.values.single}),
+        200,
+      );
+    });
+  }
+
   group('MethodWidget', () {
     testWidgets(
-      'ALL 7 rocket valve controls (5 ServoService + 2 SecServoService incl. SetEtanolMainValve) send exact POST URL, headers, and OPEN/CLOSE JSON payloads',
+      'buttons control renders one button per option and sends its value as a string',
       (tester) async {
-        final valveCases = <(String, String, int, String)>[];
-        for (final service in serviceDefinitions) {
-          final svcName = service['serviceName'] as String;
-          final methods = service['methods'] as List?;
-          if (methods == null) continue;
-          for (final m in methods) {
-            final method = m as Map<String, dynamic>;
-            final methodName = method['name'] as String;
-            if (methodName.contains('Valve')) {
-              valveCases.add((
-                svcName,
-                methodName,
-                method['id'] as int,
-                method['in_type'] as String,
-              ));
-            }
-          }
-        }
-
-        // Must cover ALL 7 valves across ServoService (5) and SecServoService (2)
-        expect(valveCases.length, 7);
-        expect(
-          valveCases.any((v) =>
-              v.$1 == 'SecServoService' && v.$2 == 'SetEtanolMainValve'),
-          isTrue,
+        final requests = <http.Request>[];
+        final method = makeButtonsMethod(
+          name: 'SetLevel',
+          options: const [
+            OptionDef(label: 'LOW', value: 1, confirm: false),
+            OptionDef(label: 'FULL OPEN', value: 64, confirm: false),
+          ],
         );
 
-        for (final (serviceName, methodName, methodId, inType) in valveCases) {
-          final capturedRequests = <http.Request>[];
-          final client = MockClient((request) async {
-            capturedRequests.add(request);
-            final body = json.decode(request.body) as Map<String, dynamic>;
-            return http.Response(
-              json.encode({'result': body[methodName.toLowerCase()]}),
-              200,
-            );
-          });
+        await tester.pumpWidget(methodWidget(method, echoClient(requests)));
 
-          await tester.pumpWidget(wrap(
-            MethodWidget(
-              serviceName: serviceName,
-              namespace: serviceName.toLowerCase(),
-              methodName: methodName,
-              methodId: methodId,
-              inType: inType,
-              httpClient: client,
-            ),
-          ));
+        expect(find.byKey(const Key('method-TankService-SetLevel')), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text('SEND'), findsNothing);
+        expect(find.text('LOW (1)'), findsOneWidget);
+        expect(find.text('FULL OPEN (64)'), findsOneWidget);
 
-          final resultFinder = find.byKey(Key('result-$serviceName-$methodName'));
-          expect(
-            find.byKey(Key('method-$serviceName-$methodName')),
-            findsOneWidget,
-          );
-          expect(
-            find.bySemanticsLabel('$serviceName $methodName OPEN'),
-            findsOneWidget,
-          );
-          final openSemantics = tester.getSemantics(
-            find.byKey(Key('btn-$serviceName-$methodName-open')),
-          );
-          expect(openSemantics.label, '$serviceName $methodName OPEN');
-          expect(openSemantics.flagsCollection.isButton, isTrue);
-          expect(
-            find.bySemanticsLabel('$serviceName $methodName CLOSE'),
-            findsOneWidget,
-          );
-          final closeSemantics = tester.getSemantics(
-            find.byKey(Key('btn-$serviceName-$methodName-close')),
-          );
-          expect(closeSemantics.label, '$serviceName $methodName CLOSE');
-          expect(closeSemantics.flagsCollection.isButton, isTrue);
+        final semantics = tester.getSemantics(
+          find.byKey(const Key('btn-TankService-SetLevel-full-open')),
+        );
+        expect(semantics.label, 'TankService SetLevel FULL OPEN');
+        expect(semantics.flagsCollection.isButton, isTrue);
 
-          // Tap OPEN (1)
-          await tester.tap(find.byKey(Key('btn-$serviceName-$methodName-open')));
-          await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('btn-TankService-SetLevel-full-open')));
+        await tester.pumpAndSettle();
 
-          expect(capturedRequests.last.method, 'POST');
-          expect(
-            capturedRequests.last.headers['Content-Type'],
-            startsWith('application/json'),
-          );
-          expect(
-            capturedRequests.last.url.path,
-            '/${serviceName.toLowerCase()}/${methodName.toLowerCase()}',
-          );
-          expect(
-            json.decode(capturedRequests.last.body),
-            {methodName.toLowerCase(): '1'},
-          );
-          expect(tester.widget<Text>(resultFinder).data, '1');
-          expect(
-            find.bySemanticsLabel('$serviceName $methodName result: 1'),
-            findsOneWidget,
-          );
+        expect(requests.single.method, 'POST');
+        expect(requests.single.headers['Content-Type'], startsWith('application/json'));
+        expect(requests.single.url.path, '/tankservice/setlevel');
+        expect(json.decode(requests.single.body), {'setlevel': '64'});
+        expect(
+          find.bySemanticsLabel('TankService SetLevel result: 64'),
+          findsOneWidget,
+        );
 
-          // Tap CLOSE (0)
-          await tester
-              .tap(find.byKey(Key('btn-$serviceName-$methodName-close')));
-          await tester.pumpAndSettle();
-
-          expect(
-            json.decode(capturedRequests.last.body),
-            {methodName.toLowerCase(): '0'},
-          );
-          expect(tester.widget<Text>(resultFinder).data, '0');
-        }
+        await tester.tap(find.byKey(const Key('btn-TankService-SetLevel-low')));
+        await tester.pumpAndSettle();
+        expect(json.decode(requests.last.body), {'setlevel': '1'});
       },
     );
 
     testWidgets(
-      'valve method shows Sending... while in-flight, formats float result, and shows Error on HTTP 500',
+      'a confirm option asks first: the dialog names service, method and value, cancel sends nothing',
+      (tester) async {
+        final requests = <http.Request>[];
+        final method = makeButtonsMethod(
+          name: 'SetMode',
+          options: const [
+            OptionDef(label: 'SAFE', value: 1, confirm: false),
+            OptionDef(label: 'GO', value: 3, confirm: true),
+          ],
+        );
+
+        await tester.pumpWidget(methodWidget(method, echoClient(requests)));
+
+        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-go')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text('Send GO (3) to TankService SetMode?'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('confirm-cancel-TankService-SetMode')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(requests, isEmpty);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('result-TankService-SetMode'))).data,
+          '',
+        );
+
+        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-go')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('confirm-send-TankService-SetMode')));
+        await tester.pumpAndSettle();
+
+        expect(requests.length, 1);
+        expect(json.decode(requests.single.body), {'setmode': '3'});
+
+        // An option without confirm sends straight away.
+        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-safe')));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(json.decode(requests.last.body), {'setmode': '1'});
+      },
+    );
+
+    testWidgets(
+      'send control with void input has no input box and posts an empty body',
+      (tester) async {
+        final requests = <http.Request>[];
+
+        await tester.pumpWidget(
+          methodWidget(makeVoidMethod(name: 'Reset'), echoClient(requests)),
+        );
+
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text('SEND'), findsOneWidget);
+        expect(find.bySemanticsLabel('TankService Reset SEND'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('btn-TankService-Reset-send')));
+        await tester.pumpAndSettle();
+
+        expect(requests.single.url.path, '/tankservice/reset');
+        expect(json.decode(requests.single.body), <String, dynamic>{});
+        expect(
+          tester.widget<Text>(find.byKey(const Key('result-TankService-Reset'))).data,
+          'OK',
+        );
+      },
+    );
+
+    testWidgets(
+      'send control with confirm asks first and cancel sends nothing',
+      (tester) async {
+        final requests = <http.Request>[];
+
+        await tester.pumpWidget(methodWidget(
+          makeVoidMethod(name: 'Prime', confirm: true),
+          echoClient(requests),
+        ));
+
+        await tester.tap(find.byKey(const Key('btn-TankService-Prime-send')));
+        await tester.pumpAndSettle();
+        expect(find.text('Send TankService Prime?'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('confirm-cancel-TankService-Prime')));
+        await tester.pumpAndSettle();
+        expect(requests, isEmpty);
+
+        await tester.tap(find.byKey(const Key('btn-TankService-Prime-send')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('confirm-send-TankService-Prime')));
+        await tester.pumpAndSettle();
+        expect(json.decode(requests.single.body), <String, dynamic>{});
+      },
+    );
+
+    testWidgets(
+      'text control renders an input hinted with the input type and sends the typed text',
+      (tester) async {
+        final requests = <http.Request>[];
+
+        await tester.pumpWidget(methodWidget(
+          makeMethod(name: 'SetGain', inType: 'uint16'),
+          echoClient(requests),
+        ));
+
+        final input = find.byKey(const Key('input-TankService-SetGain'));
+        final inputSemantics = tester.getSemantics(input);
+        expect(inputSemantics.label, 'TankService SetGain input');
+        expect(inputSemantics.flagsCollection.isTextField, isTrue);
+        expect(find.text('uint16'), findsOneWidget);
+
+        await tester.enterText(input, '123');
+        await tester.tap(find.byKey(const Key('btn-TankService-SetGain-send')));
+        await tester.pumpAndSettle();
+
+        expect(json.decode(requests.single.body), {'setgain': '123'});
+        expect(
+          tester.widget<Text>(find.byKey(const Key('result-TankService-SetGain'))).data,
+          '123',
+        );
+      },
+    );
+
+    testWidgets(
+      'text control with confirm shows the typed value and cancel sends nothing',
+      (tester) async {
+        final requests = <http.Request>[];
+
+        await tester.pumpWidget(methodWidget(
+          makeMethod(name: 'SetMode', confirm: true),
+          echoClient(requests),
+        ));
+
+        await tester.enterText(find.byKey(const Key('input-TankService-SetMode')), '7');
+        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
+        await tester.pumpAndSettle();
+        expect(find.text('Send 7 to TankService SetMode?'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('confirm-cancel-TankService-SetMode')));
+        await tester.pumpAndSettle();
+
+        expect(requests, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'shows Sending... while in flight, formats a float result, and shows Error on HTTP 500',
       (tester) async {
         Completer<http.Response>? pendingResponse;
         bool failNext = false;
@@ -158,23 +261,13 @@ void main() {
           return http.Response(json.encode({'result': 0}), 200);
         });
 
-        await tester.pumpWidget(wrap(
-          MethodWidget(
-            serviceName: 'ServoService',
-            namespace: 'servoservice',
-            methodName: 'SetOxidizerMainValve',
-            methodId: 1,
-            inType: 'uint8',
-            httpClient: client,
-          ),
-        ));
+        await tester.pumpWidget(methodWidget(makeButtonsMethod(), client));
 
-        final resultFinder =
-            find.byKey(const Key('result-ServoService-SetOxidizerMainValve'));
+        final resultFinder = find.byKey(const Key('result-TankService-SetLevel'));
+        final low = find.byKey(const Key('btn-TankService-SetLevel-low'));
 
         pendingResponse = Completer<http.Response>();
-        await tester.tap(find
-            .byKey(const Key('btn-ServoService-SetOxidizerMainValve-open')));
+        await tester.tap(low);
         await tester.pump();
         expect(tester.widget<Text>(resultFinder).data, 'Sending...');
 
@@ -184,233 +277,61 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.widget<Text>(resultFinder).data, '1.23');
 
-        // Error case (HTTP 500)
         failNext = true;
-        await tester.tap(find
-            .byKey(const Key('btn-ServoService-SetOxidizerMainValve-open')));
+        await tester.tap(low);
         await tester.pumpAndSettle();
         expect(tester.widget<Text>(resultFinder).data, 'Error');
       },
     );
 
     testWidgets(
-      'SetMode renders DISARM (1), ARM (2), LAUNCH (3), ABORT (64) and sends exact payloads',
+      'a slow earlier response or error never overwrites a newer result',
       (tester) async {
-        final sentPayloads = <Map<String, dynamic>>[];
-        final client = MockClient((request) async {
-          expect(request.url.path, '/engineservice/setmode');
-          final body = json.decode(request.body) as Map<String, dynamic>;
-          sentPayloads.add(body);
-          return http.Response(json.encode({'result': body['setmode']}), 200);
-        });
-
-        await tester.pumpWidget(wrap(
-          MethodWidget(
-            serviceName: 'EngineService',
-            namespace: 'engineservice',
-            methodName: 'SetMode',
-            methodId: 2,
-            inType: 'uint8',
-            httpClient: client,
-          ),
-        ));
-
-        final resultFinder =
-            find.byKey(const Key('result-EngineService-SetMode'));
-
-        final expectedButtons = [
-          ('disarm', 'DISARM', 'DISARM (1)', '1'),
-          ('arm', 'ARM', 'ARM (2)', '2'),
-          ('launch', 'LAUNCH', 'LAUNCH (3)', '3'),
-          ('abort', 'ABORT', 'ABORT (64)', '64'),
-        ];
-
-        for (final (suffix, label, visibleText, expectedValue)
-            in expectedButtons) {
-          expect(find.text(visibleText), findsOneWidget);
-          expect(
-            find.bySemanticsLabel('EngineService SetMode $label'),
-            findsOneWidget,
-          );
-          await tester
-              .tap(find.byKey(Key('btn-EngineService-SetMode-$suffix')));
-          await tester.pumpAndSettle();
-          expect(sentPayloads.last, {'setmode': expectedValue});
-          expect(tester.widget<Text>(resultFinder).data, expectedValue);
-        }
-      },
-    );
-
-    testWidgets(
-      'out-of-order concurrent RPC guard: slow LAUNCH (3) response/error NEVER overwrites newer ABORT (64) result',
-      (tester) async {
-        final launchCompleter = Completer<http.Response>();
-        final abortCompleter = Completer<http.Response>();
+        final firstCompleter = Completer<http.Response>();
+        final secondCompleter = Completer<http.Response>();
         final slowErrorCompleter = Completer<http.Response>();
-        final finalAbortCompleter = Completer<http.Response>();
+        final lastCompleter = Completer<http.Response>();
         int callIndex = 0;
 
         final client = MockClient((request) {
           callIndex++;
-          if (callIndex == 1) return launchCompleter.future;
-          if (callIndex == 2) return abortCompleter.future;
+          if (callIndex == 1) return firstCompleter.future;
+          if (callIndex == 2) return secondCompleter.future;
           if (callIndex == 3) return slowErrorCompleter.future;
-          return finalAbortCompleter.future;
+          return lastCompleter.future;
         });
 
-        await tester.pumpWidget(wrap(
-          MethodWidget(
-            serviceName: 'EngineService',
-            namespace: 'engineservice',
-            methodName: 'SetMode',
-            methodId: 2,
-            inType: 'uint8',
-            httpClient: client,
-          ),
-        ));
+        await tester.pumpWidget(methodWidget(makeButtonsMethod(), client));
 
-        final resultFinder =
-            find.byKey(const Key('result-EngineService-SetMode'));
+        final resultFinder = find.byKey(const Key('result-TankService-SetLevel'));
+        final low = find.byKey(const Key('btn-TankService-SetLevel-low'));
+        final high = find.byKey(const Key('btn-TankService-SetLevel-high'));
 
-        // 1. Fire slow LAUNCH (3), then immediately fire ABORT (64)
-        await tester.tap(find.byKey(const Key('btn-EngineService-SetMode-launch')));
+        await tester.tap(low);
         await tester.pump();
-        await tester.tap(find.byKey(const Key('btn-EngineService-SetMode-abort')));
+        await tester.tap(high);
         await tester.pump();
 
-        // 2. ABORT (64) completes FIRST -> UI shows '64'
-        abortCompleter.complete(
-          http.Response(json.encode({'result': 64}), 200),
-        );
+        secondCompleter.complete(http.Response(json.encode({'result': 2}), 200));
         await tester.pumpAndSettle();
-        expect(tester.widget<Text>(resultFinder).data, '64');
+        expect(tester.widget<Text>(resultFinder).data, '2');
 
-        // 3. Stale LAUNCH (3) completes LATER -> MUST be ignored, UI MUST STAY '64'!
-        launchCompleter.complete(
-          http.Response(json.encode({'result': 3}), 200),
-        );
+        firstCompleter.complete(http.Response(json.encode({'result': 1}), 200));
         await tester.pumpAndSettle();
-        expect(tester.widget<Text>(resultFinder).data, '64');
+        expect(tester.widget<Text>(resultFinder).data, '2');
 
-        // 4. Same test when stale earlier RPC throws a network error AFTER newer ABORT succeeds
-        await tester.tap(find.byKey(const Key('btn-EngineService-SetMode-arm')));
+        await tester.tap(low);
         await tester.pump();
-        await tester.tap(find.byKey(const Key('btn-EngineService-SetMode-abort')));
+        await tester.tap(high);
         await tester.pump();
 
-        finalAbortCompleter.complete(
-          http.Response(json.encode({'result': 64}), 200),
-        );
+        lastCompleter.complete(http.Response(json.encode({'result': 2}), 200));
         await tester.pumpAndSettle();
-        expect(tester.widget<Text>(resultFinder).data, '64');
+        expect(tester.widget<Text>(resultFinder).data, '2');
 
         slowErrorCompleter.completeError(Exception('Delayed timeout'));
         await tester.pumpAndSettle();
-        expect(tester.widget<Text>(resultFinder).data, '64');
-      },
-    );
-
-    testWidgets(
-      'void methods (StartPrime, Start, Stop) omit TextField, render SEND, and send empty JSON {}',
-      (tester) async {
-        for (final (service, method) in [
-          ('PrimerService', 'StartPrime'),
-          ('FileLoggerApp', 'Start'),
-          ('FileLoggerApp', 'Stop'),
-        ]) {
-          Map<String, dynamic>? capturedBody;
-          String? capturedPath;
-          final client = MockClient((request) async {
-            capturedPath = request.url.path;
-            capturedBody = json.decode(request.body) as Map<String, dynamic>;
-            return http.Response(json.encode({'result': 'OK'}), 200);
-          });
-
-          await tester.pumpWidget(wrap(
-            MethodWidget(
-              serviceName: service,
-              namespace: service.toLowerCase(),
-              methodName: method,
-              methodId: 1,
-              inType: 'void',
-              httpClient: client,
-            ),
-          ));
-
-          expect(find.byType(TextField), findsNothing);
-          expect(find.text('SEND'), findsOneWidget);
-          expect(
-            find.bySemanticsLabel('$service $method SEND'),
-            findsOneWidget,
-          );
-
-          await tester.tap(find.byKey(Key('btn-$service-$method-send')));
-          await tester.pumpAndSettle();
-
-          expect(
-            capturedPath,
-            '/${service.toLowerCase()}/${method.toLowerCase()}',
-          );
-          expect(capturedBody, <String, dynamic>{});
-          expect(
-            tester
-                .widget<Text>(find.byKey(Key('result-$service-$method')))
-                .data,
-            'OK',
-          );
-        }
-      },
-    );
-
-    testWidgets(
-      'generic non-void method renders TextField + SEND and sends typed input',
-      (tester) async {
-        Map<String, dynamic>? capturedBody;
-        final client = MockClient((request) async {
-          capturedBody = json.decode(request.body) as Map<String, dynamic>;
-          return http.Response(json.encode({'result': 42}), 200);
-        });
-
-        await tester.pumpWidget(wrap(
-          MethodWidget(
-            serviceName: 'CustomService',
-            namespace: 'customservice',
-            methodName: 'SetGain',
-            methodId: 10,
-            inType: 'uint16',
-            httpClient: client,
-          ),
-        ));
-
-        expect(
-          find.byKey(const Key('input-CustomService-SetGain')),
-          findsOneWidget,
-        );
-        expect(
-          find.bySemanticsLabel('CustomService SetGain input'),
-          findsOneWidget,
-        );
-        final inputSemantics = tester.getSemantics(
-          find.byKey(const Key('input-CustomService-SetGain')),
-        );
-        expect(inputSemantics.label, 'CustomService SetGain input');
-        expect(inputSemantics.flagsCollection.isTextField, isTrue);
-
-        await tester.enterText(
-          find.byKey(const Key('input-CustomService-SetGain')),
-          '123',
-        );
-        await tester.tap(find.byKey(const Key('btn-CustomService-SetGain-send')));
-        await tester.pumpAndSettle();
-
-        expect(capturedBody, {'setgain': '123'});
-        expect(
-          tester
-              .widget<Text>(
-                  find.byKey(const Key('result-CustomService-SetGain')))
-              .data,
-          '42',
-        );
+        expect(tester.widget<Text>(resultFinder).data, '2');
       },
     );
 
@@ -429,93 +350,50 @@ void main() {
           return http.Response(json.encode({'other': 'value'}), 200);
         });
 
-        await tester.pumpWidget(wrap(
-          MethodWidget(
-            serviceName: 'PrimerService',
-            namespace: 'primerservice',
-            methodName: 'StartPrime',
-            methodId: 3,
-            inType: 'void',
-            httpClient: client,
-          ),
-        ));
+        await tester.pumpWidget(methodWidget(makeVoidMethod(), client));
 
-        final resultFinder =
-            find.byKey(const Key('result-PrimerService-StartPrime'));
+        final resultFinder = find.byKey(const Key('result-TankService-Reset'));
+        final send = find.byKey(const Key('btn-TankService-Reset-send'));
+        final shown = <String?>[];
 
-        // 1. Network exception -> 'Error'
-        await tester
-            .tap(find.byKey(const Key('btn-PrimerService-StartPrime-send')));
-        await tester.pumpAndSettle();
-        expect(tester.widget<Text>(resultFinder).data, 'Error');
+        for (var i = 0; i < 3; i++) {
+          await tester.tap(send);
+          await tester.pumpAndSettle();
+          shown.add(tester.widget<Text>(resultFinder).data);
+        }
 
-        // 2. Invalid JSON on 200 -> 'Error'
-        await tester
-            .tap(find.byKey(const Key('btn-PrimerService-StartPrime-send')));
-        await tester.pumpAndSettle();
-        expect(tester.widget<Text>(resultFinder).data, 'Error');
-
-        // 3. Valid 200 JSON missing 'result' key -> '-'
-        await tester
-            .tap(find.byKey(const Key('btn-PrimerService-StartPrime-send')));
-        await tester.pumpAndSettle();
-        expect(tester.widget<Text>(resultFinder).data, '-');
+        expect(shown, ['Error', 'Error', '-']);
       },
     );
 
     testWidgets(
-        'clean disposal mid-flight on BOTH success AND network-error does not throw setState after dispose',
+        'unmounting mid-flight on success and on network error does not call setState after dispose',
         (tester) async {
-      // Case A: unmount mid-flight, then request succeeds
       final successCompleter = Completer<http.Response>();
-      final successClient = MockClient((request) => successCompleter.future);
-
-      await tester.pumpWidget(wrap(
-        MethodWidget(
-          serviceName: 'PrimerService',
-          namespace: 'primerservice',
-          methodName: 'StartPrime',
-          methodId: 3,
-          inType: 'void',
-          httpClient: successClient,
-        ),
+      await tester.pumpWidget(methodWidget(
+        makeVoidMethod(),
+        MockClient((request) => successCompleter.future),
       ));
 
-      await tester
-          .tap(find.byKey(const Key('btn-PrimerService-StartPrime-send')));
+      await tester.tap(find.byKey(const Key('btn-TankService-Reset-send')));
       await tester.pump();
       expect(
-        tester
-            .widget<Text>(
-                find.byKey(const Key('result-PrimerService-StartPrime')))
-            .data,
+        tester.widget<Text>(find.byKey(const Key('result-TankService-Reset'))).data,
         'Sending...',
       );
 
       await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
-      successCompleter.complete(
-        http.Response(json.encode({'result': 'DONE'}), 200),
-      );
+      successCompleter.complete(http.Response(json.encode({'result': 'DONE'}), 200));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      // Case B: unmount mid-flight, then request FAILS with network exception
       final errorCompleter = Completer<http.Response>();
-      final errorClient = MockClient((request) => errorCompleter.future);
-
-      await tester.pumpWidget(wrap(
-        MethodWidget(
-          serviceName: 'PrimerService',
-          namespace: 'primerservice',
-          methodName: 'StartPrime',
-          methodId: 3,
-          inType: 'void',
-          httpClient: errorClient,
-        ),
+      await tester.pumpWidget(methodWidget(
+        makeVoidMethod(),
+        MockClient((request) => errorCompleter.future),
       ));
 
-      await tester
-          .tap(find.byKey(const Key('btn-PrimerService-StartPrime-send')));
+      await tester.tap(find.byKey(const Key('btn-TankService-Reset-send')));
       await tester.pump();
 
       await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
@@ -525,35 +403,144 @@ void main() {
     });
 
     testWidgets(
-      'ABORT tells the operator whether the command was not sent (503) or sent but not confirmed (504)',
+      'should tell the operator what happened to the command when the backend answers an error status',
       (tester) async {
-        var status = 503;
-        final client = MockClient((request) async {
-          return http.Response(json.encode({'error': 'x'}), status);
-        });
+        // given
+        final responses = [
+          http.Response(json.encode({'error': 'x'}), 503),
+          http.Response(json.encode({'error': 'x'}), 504),
+          http.Response(json.encode({'error': 'x', 'sent': true, 'payload': '02'}), 502),
+          http.Response(json.encode({'error': 'ECU answered with an error message', 'return_code': 'E_NOT_OK'}), 502),
+          http.Response(json.encode({'error': 'setlevel: 7 is not one of the options [1, 2]'}), 422),
+          http.Response(json.encode({'error': 'Error in method call', 'code': 'E_NOT_READY'}), 400),
+          http.Response(json.encode({'error': 'Unexpected failure'}), 500),
+          http.Response('Internal Server Error', 500),
+        ];
+        var call = 0;
+        final client = MockClient((request) async => responses[call++]);
+        await tester.pumpWidget(methodWidget(makeButtonsMethod(), client));
+        final resultFinder = find.byKey(const Key('result-TankService-SetLevel'));
+        final button = find.byKey(const Key('btn-TankService-SetLevel-high'));
+        const expected = [
+          'Not sent (ECU offline)',
+          'Sent, not confirmed',
+          'Sent, reply unreadable',
+          'ECU error: E_NOT_OK',
+          'Rejected: setlevel: 7 is not one of the options [1, 2]',
+          'Rejected: Error in method call (E_NOT_READY)',
+          'Error: Unexpected failure',
+          'Error',
+        ];
 
-        await tester.pumpWidget(wrap(
-          MethodWidget(
-            serviceName: 'EngineService',
-            namespace: 'engineservice',
-            methodName: 'SetMode',
-            methodId: 2,
-            inType: 'uint8',
-            httpClient: client,
-          ),
-        ));
-        final resultFinder = find.byKey(const Key('result-EngineService-SetMode'));
-        final abort = find.byKey(const Key('btn-EngineService-SetMode-abort'));
+        // when
         final shown = <String?>[];
-
-        for (final next in [503, 504, 500]) {
-          status = next;
-          await tester.tap(abort);
+        for (var i = 0; i < responses.length; i++) {
+          await tester.tap(button);
           await tester.pumpAndSettle();
           shown.add(tester.widget<Text>(resultFinder).data);
         }
 
-        expect(shown, ['Not sent (ECU offline)', 'Sent, not confirmed', 'Error']);
+        // then
+        expect(shown, expected);
+      },
+    );
+
+    testWidgets('should show Rejected (false) in red when the ECU answers false', (tester) async {
+      // given
+      final client = MockClient((request) async => http.Response(json.encode({'result': false}), 200));
+      await tester.pumpWidget(methodWidget(makeVoidMethod(), client));
+      final expected = ('Rejected (false)', Colors.red.shade700);
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-Reset-send')));
+      await tester.pumpAndSettle();
+
+      // then
+      final result = tester.widget<Text>(find.byKey(const Key('result-TankService-Reset')));
+      expect((result.data, result.style?.color), expected);
+    });
+
+    testWidgets('should name an empty value in the confirm dialog when the text input is blank', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeMethod(name: 'SetMode', confirm: true), echoClient(requests)));
+      await tester.enterText(find.byType(TextField), '  ');
+      const expected = 'Send an empty value to TankService SetMode?';
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect(find.text(expected), findsOneWidget);
+    });
+
+    testWidgets(
+      'should show that the SOME/IP client failed to start when 503 reports client_not_started',
+      (tester) async {
+        // given
+        final client = MockClient((request) async => http.Response(
+              json.encode({
+                'error': 'EngineService: SOME/IP client did not start',
+                'sent': false,
+                'reason': 'client_not_started',
+              }),
+              503,
+            ));
+        await tester.pumpWidget(methodWidget(makeVoidMethod(), client));
+        const expected = 'Not sent (SOME/IP client failed to start)';
+
+        // when
+        await tester.tap(find.byKey(const Key('btn-TankService-Reset-send')));
+        await tester.pumpAndSettle();
+
+        // then
+        expect(find.text(expected), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'should send the typed value when text confirm dialog SEND is tapped',
+      (tester) async {
+        // given
+        final requests = <http.Request>[];
+        await tester.pumpWidget(methodWidget(
+          makeMethod(name: 'SetMode', confirm: true),
+          echoClient(requests),
+        ));
+        await tester.enterText(find.byKey(const Key('input-TankService-SetMode')), '7');
+        final expected = {'setmode': '7'};
+
+        // when
+        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('confirm-send-TankService-SetMode')));
+        await tester.pumpAndSettle();
+
+        // then
+        expect(json.decode(requests.single.body), expected);
+      },
+    );
+
+    testWidgets(
+      'should cancel without sending when confirm dialog barrier is dismissed',
+      (tester) async {
+        // given
+        final requests = <http.Request>[];
+        await tester.pumpWidget(methodWidget(
+          makeMethod(name: 'SetMode', confirm: true),
+          echoClient(requests),
+        ));
+        await tester.enterText(find.byKey(const Key('input-TankService-SetMode')), '7');
+
+        // when
+        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+
+        // then
+        expect((find.byType(AlertDialog).evaluate().length, requests.length), (0, 0));
       },
     );
   });

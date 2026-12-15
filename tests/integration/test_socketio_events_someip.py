@@ -10,42 +10,26 @@ stack covering EVERY one of the 17 SOME/IP services, connects real
 - Exact struct deserialization (GPS, BME280, IMU, FcSysStat, Radio with Uint16 > 255)
 - Scalar & strict boolean events (both ``True`` and ``False``)
 - Multi-client ``room=sid`` isolation, client disconnect/reconnect, and dynamic telemetry transitions
-- Known contract drifts (EnvAppFc unscaled board temps, SysStatService Uint8 vs float32)
+- Definition-driven behaviour: EnvAppFc board temps / 10, SysStatType as float32, FcRadioService GSE events
 """
 
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 import time
-from typing import Any, Iterator
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 import socketio
 
+from tests import manifest_helpers
 from tests.conftest import LiveSomeIpStack, start_live_someip_stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.someip]
 
-ALL_17_NAMESPACES: tuple[str, ...] = (
-    "/engineservice",
-    "/envapp",
-    "/secenvapp",
-    "/sysstatservice",
-    "/fileloggerapp",
-    "/primerservice",
-    "/servoservice",
-    "/secservoservice",
-    "/fcradioservice",
-    "/radioservice",
-    "/envappfc",
-    "/fcsysstatservice",
-    "/fcfileloggerapp",
-    "/gpsservice",
-    "/mainservice",
-    "/recoveryservice",
-    "/apogeedetectservice",
-)
+ALL_NAMESPACES: tuple[str, ...] = manifest_helpers.namespaces()
 
 # Deterministic scenario emitting telemetry for ALL 17 services every ~1.2s (loop=True).
 RICH_17_SERVICE_SCENARIO: dict[str, list[dict[str, Any]]] = {
@@ -88,7 +72,6 @@ RICH_17_SERVICE_SCENARIO: dict[str, list[dict[str, Any]]] = {
         {"event": "newOxidizerMainValveEvent", "value": 1, "seconds_after_start": 0.2},
         {"event": "newOxidizerVentValveEvent", "value": 0, "seconds_after_start": 0.2},
         {"event": "newOxidizerDumpValveEvent", "value": 1, "seconds_after_start": 0.2},
-        # system_definition names include "Valve"; matched via SOME/IP event IDs 32772 & 32773
         {"event": "newPressureFeedMainValveEvent", "value": 1, "seconds_after_start": 0.2},
         {"event": "newPressureFeedVentValveEvent", "value": 0, "seconds_after_start": 0.2},
     ],
@@ -102,7 +85,7 @@ RICH_17_SERVICE_SCENARIO: dict[str, list[dict[str, Any]]] = {
             "value": {
                 # Exercise multi-byte Uint16 (> 255) little-endian deserialization
                 "rxerrors": 4660,  # 0x1234
-                "fixed": 1281,     # 0x0501
+                "fixed": 1281,  # 0x0501
                 "rssi": 180,
                 "remrssi": 175,
                 "txbuf": 90,
@@ -111,14 +94,17 @@ RICH_17_SERVICE_SCENARIO: dict[str, list[dict[str, Any]]] = {
             },
             "seconds_after_start": 0.2,
         },
+        {"event": "GSEOxidizerTankPressEvent", "value": 1234, "seconds_after_start": 0.2},
+        {"event": "GSERocketMassEvent", "value": -321, "seconds_after_start": 0.2},
+        {"event": "GSEPressureFeedSystemTankPressEvent", "value": 2345, "seconds_after_start": 0.2},
     ],
     "RadioService": [
         {
             "event": "RadioStatusEvent",
             "value": {
                 # Exercise multi-byte Uint16 (> 255) on RadioService as well
-                "rxerrors": 300,   # 0x012C
-                "fixed": 512,      # 0x0200
+                "rxerrors": 300,  # 0x012C
+                "fixed": 512,  # 0x0200
                 "rssi": 195,
                 "remrssi": 190,
                 "txbuf": 85,
@@ -195,14 +181,10 @@ def _check_stack_alive(stack: LiveSomeIpStack | None) -> None:
     if stack is None:
         return
     if not stack.sim.is_running:
-        raise RuntimeError(
-            f"srp-simulations exited unexpectedly during Socket.IO test.\n"
-            f"Recent sim logs:\n{stack.sim.read_logs()[-2000:]}"
-        )
+        raise RuntimeError(f"srp-simulations exited unexpectedly during Socket.IO test.\nRecent sim logs:\n{stack.sim.read_logs()[-2000:]}")
     if not stack.backend.is_running:
         raise RuntimeError(
-            f"srp-app backend exited unexpectedly during Socket.IO test.\n"
-            f"Recent backend logs:\n{stack.backend.read_logs()[-2000:]}"
+            f"srp-app backend exited unexpectedly during Socket.IO test.\nRecent backend logs:\n{stack.backend.read_logs()[-2000:]}"
         )
 
 
@@ -240,19 +222,15 @@ async def _poll_event_until_populated(
         while time.monotonic() < deadline:
             _check_stack_alive(stack)
             if server_errors:
-                raise RuntimeError(
-                    f"Server emitted event_error on {namespace}: {server_errors!r}"
-                )
+                raise RuntimeError(f"Server emitted event_error on {namespace}: {server_errors!r}")
             updated.clear()
             await client.emit(event_name, "Requesting event data", namespace=namespace)
             try:
                 await asyncio.wait_for(updated.wait(), timeout=0.8)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
             if server_errors:
-                raise RuntimeError(
-                    f"Server emitted event_error on {namespace}: {server_errors!r}"
-                )
+                raise RuntimeError(f"Server emitted event_error on {namespace}: {server_errors!r}")
             payload = latest["payload"]
             if isinstance(payload, dict) and payload.get("response") is not None:
                 return payload
@@ -285,11 +263,13 @@ async def _poll_multiple_events_in_namespace(
         any_update.set()
 
     for name in event_names:
+
         def _make_handler(ev_name: str):
             async def _handler(payload: Any) -> None:
                 if isinstance(payload, dict) and payload.get("response") is not None:
                     received[ev_name] = payload
                 any_update.set()
+
             return _handler
 
         client.on(name, _make_handler(name), namespace=namespace)
@@ -300,30 +280,23 @@ async def _poll_multiple_events_in_namespace(
         while len(received) < len(event_names) and time.monotonic() < deadline:
             _check_stack_alive(stack)
             if server_errors:
-                raise RuntimeError(
-                    f"Server emitted event_error on {namespace}: {server_errors!r}"
-                )
+                raise RuntimeError(f"Server emitted event_error on {namespace}: {server_errors!r}")
             any_update.clear()
             pending = [n for n in event_names if n not in received]
             for name in pending:
                 await client.emit(name, "Requesting event data", namespace=namespace)
             try:
                 await asyncio.wait_for(any_update.wait(), timeout=0.5)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             if server_errors:
-                raise RuntimeError(
-                    f"Server emitted event_error on {namespace}: {server_errors!r}"
-                )
+                raise RuntimeError(f"Server emitted event_error on {namespace}: {server_errors!r}")
             if len(received) < len(event_names):
                 await asyncio.sleep(0.15)
 
         missing = [n for n in event_names if n not in received]
         if missing:
-            raise TimeoutError(
-                f"Timed out after {timeout:.1f}s waiting for non-None responses in "
-                f"{namespace} for events: {missing}"
-            )
+            raise TimeoutError(f"Timed out after {timeout:.1f}s waiting for non-None responses in {namespace} for events: {missing}")
         return received
     finally:
         if client.connected:
@@ -348,27 +321,28 @@ def telemetry_stack(
 class TestTelemetry17Services:
     """Full 17-service telemetry, scaling, struct, multi-client, and disconnect tests."""
 
-    async def test_connect_to_all_17_namespaces_emits_connected_greeting(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_connect_to_all_17_namespaces_emits_connected_greeting(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Connecting a single AsyncClient to all 17 namespaces emits 'connected' on every one."""
         client = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
         greetings: dict[str, Any] = {}
         server_errors: list[tuple[str, Any]] = []
         all_connected = asyncio.Event()
 
-        for ns in ALL_17_NAMESPACES:
+        for ns in ALL_NAMESPACES:
+
             def _make_connected_handler(namespace_name: str):
                 async def _on_connected(data: Any) -> None:
                     greetings[namespace_name] = data
-                    if len(greetings) == len(ALL_17_NAMESPACES):
+                    if len(greetings) == len(ALL_NAMESPACES):
                         all_connected.set()
+
                 return _on_connected
 
             def _make_error_handler(namespace_name: str):
                 async def _on_error(data: Any) -> None:
                     server_errors.append((namespace_name, data))
                     all_connected.set()
+
                 return _on_error
 
             client.on("connected", _make_connected_handler(ns), namespace=ns)
@@ -377,7 +351,7 @@ class TestTelemetry17Services:
         try:
             await client.connect(
                 telemetry_stack.base_url,
-                namespaces=list(ALL_17_NAMESPACES),
+                namespaces=list(ALL_NAMESPACES),
                 transports=["websocket"],
             )
             await asyncio.wait_for(all_connected.wait(), timeout=10.0)
@@ -386,15 +360,13 @@ class TestTelemetry17Services:
                 await client.disconnect()
 
         assert not server_errors, f"Unexpected event_error during connect: {server_errors!r}"
-        assert set(greetings.keys()) == set(ALL_17_NAMESPACES)
+        assert set(greetings.keys()) == set(ALL_NAMESPACES)
         for ns, payload in greetings.items():
             assert isinstance(payload, dict), f"Unexpected greeting on {ns}: {payload!r}"
             assert "message" in payload
             assert ns.lstrip("/") in payload["message"].lower()
 
-    async def test_envapp_exact_raw_to_si_scaling(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_envapp_exact_raw_to_si_scaling(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Verify EnvApp temperatures (/10.0 including negative) and pressures (/100.0)."""
         expected = {
             "newtempevent_1": -15.5,
@@ -416,9 +388,7 @@ class TestTelemetry17Services:
             assert payload["event_name"] == event_name
             assert payload["response"] == pytest.approx(expected_value, abs=1e-6)
 
-    async def test_secenvapp_eventgroup_32772_exact_scaling(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_secenvapp_eventgroup_32772_exact_scaling(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Verify SecEnvApp (EventGroup 32772!) pressure (/100.0) and board temp (/10.0) scaling."""
         expected = {
             "newethanolpressevent": 32.1,
@@ -437,9 +407,7 @@ class TestTelemetry17Services:
             assert payload["event_name"] == event_name
             assert payload["response"] == pytest.approx(expected_value, abs=1e-6)
 
-    async def test_gpsservice_struct_deserialization(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_gpsservice_struct_deserialization(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Verify GPSService float32 structs over full UDP SOME/IP -> Socket.IO."""
         results = await _poll_multiple_events_in_namespace(
             telemetry_stack.base_url,
@@ -448,24 +416,16 @@ class TestTelemetry17Services:
             stack=telemetry_stack,
         )
         assert results["gpsstatusevent"]["event_name"] == "gpsstatusevent"
-        assert results["gpsstatusevent"]["response"] == pytest.approx(
-            [52.2297, 21.0122, 125.5], rel=1e-5
-        )
+        assert results["gpsstatusevent"]["response"] == pytest.approx([52.2297, 21.0122, 125.5], rel=1e-5)
 
         assert results["gpsrmcstatusevent"]["event_name"] == "gpsrmcstatusevent"
-        assert results["gpsrmcstatusevent"]["response"] == pytest.approx(
-            [52.2301, 21.0130, 15.75, 182.5], rel=1e-5
-        )
+        assert results["gpsrmcstatusevent"]["response"] == pytest.approx([52.2301, 21.0130, 15.75, 182.5], rel=1e-5)
 
         assert results["gpsvtgstatusevent"]["event_name"] == "gpsvtgstatusevent"
-        assert results["gpsvtgstatusevent"]["response"] == pytest.approx(
-            [185.25, 16.5], rel=1e-5
-        )
+        assert results["gpsvtgstatusevent"]["response"] == pytest.approx([185.25, 16.5], rel=1e-5)
 
-    async def test_envappfc_bme280_imu_and_unscaled_board_temps(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
-        """Verify EnvAppFc BME280 (3 floats), IMU (6 floats), and current unscaled int16 board temps."""
+    async def test_envappfc_bme280_imu_and_scaled_board_temps(self, telemetry_stack: LiveSomeIpStack) -> None:
+        """Verify EnvAppFc BME280 (3 floats), IMU (6 floats), and board temps scaled by the overlay divisor (/10)."""
         results = await _poll_multiple_events_in_namespace(
             telemetry_stack.base_url,
             "/envappfc",
@@ -479,77 +439,52 @@ class TestTelemetry17Services:
             stack=telemetry_stack,
         )
         assert results["newbme280event"]["event_name"] == "newbme280event"
-        assert results["newbme280event"]["response"] == pytest.approx(
-            [24.5, 55.25, 1234.5], rel=1e-5
-        )
+        assert results["newbme280event"]["response"] == pytest.approx([24.5, 55.25, 1234.5], rel=1e-5)
 
         assert results["newimuevent"]["event_name"] == "newimuevent"
-        assert results["newimuevent"]["response"] == pytest.approx(
-            [0.1, -0.2, 0.3, 0.05, -0.05, 9.81], rel=1e-5
-        )
+        assert results["newimuevent"]["response"] == pytest.approx([0.1, -0.2, 0.3, 0.05, -0.05, 9.81], rel=1e-5)
 
-        # Characterization of current srp-app behavior: EnvAppFc omits temperature_from_raw() (/10.0)
-        for ev_name, expected_raw in (
-            ("newboardtempevent_1", 265),
-            ("newboardtempevent_2", 272),
-            ("newboardtempevent_3", -50),
+        for slug, celsius in (
+            ("newboardtempevent_1", 26.5),
+            ("newboardtempevent_2", 27.2),
+            ("newboardtempevent_3", -5.0),
         ):
-            assert results[ev_name]["event_name"] == ev_name
-            val = results[ev_name]["response"]
-            assert type(val) is int and val == expected_raw
+            assert results[slug]["event_name"] == slug
+            assert results[slug]["response"] == pytest.approx(celsius, abs=1e-6)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN SCALING BUG: EnvAppFc board temperatures are unscaled int16 instead of SI degC (raw / 10.0)",
-    )
-    async def test_envappfc_board_temps_should_be_si_scaled(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
-        """Target rewrite contract: EnvAppFc board temperatures should be scaled by / 10.0 like EnvApp/SecEnvApp."""
+    async def test_fcradioservice_gse_events(self, telemetry_stack: LiveSomeIpStack) -> None:
+        """FcRadioService GSE events come from the definition and are served like any other event."""
+        expected = {
+            "gseoxidizertankpressevent": 1234,
+            "gserocketmassevent": -321,
+            "gsepressurefeedsystemtankpressevent": 2345,
+        }
         results = await _poll_multiple_events_in_namespace(
-            telemetry_stack.base_url,
-            "/envappfc",
-            ["newboardtempevent_1", "newboardtempevent_2", "newboardtempevent_3"],
-            stack=telemetry_stack,
+            telemetry_stack.base_url, "/fcradioservice", list(expected), stack=telemetry_stack
         )
-        assert results["newboardtempevent_1"]["response"] == pytest.approx(26.5, abs=1e-6)
-        assert results["newboardtempevent_2"]["response"] == pytest.approx(27.2, abs=1e-6)
-        assert results["newboardtempevent_3"]["response"] == pytest.approx(-5.0, abs=1e-6)
+        assert {name: payload["response"] for name, payload in results.items()} == expected
 
-    async def test_fcsysstatservice_struct_deserialization(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_fcsysstatservice_struct_deserialization(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Verify FcSysStatService.NewSystemUsage deserializes 3 float32 values accurately."""
-        payload = await _poll_event_until_populated(
-            telemetry_stack.base_url, "/fcsysstatservice", "newsystemusage", stack=telemetry_stack
-        )
+        payload = await _poll_event_until_populated(telemetry_stack.base_url, "/fcsysstatservice", "newsystemusage", stack=telemetry_stack)
         assert payload["event_name"] == "newsystemusage"
         assert payload["response"] == pytest.approx([51.2, 23.4, 78.9], rel=1e-5)
 
-    async def test_radioservice_and_fcradioservice_structs_with_uint16_over_255(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_radioservice_and_fcradioservice_structs_with_uint16_over_255(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Verify RadioService & FcRadioService deserialize 7-int structs including Uint16 > 255."""
-        fc_radio = await _poll_event_until_populated(
-            telemetry_stack.base_url, "/fcradioservice", "radiostatusevent", stack=telemetry_stack
-        )
+        fc_radio = await _poll_event_until_populated(telemetry_stack.base_url, "/fcradioservice", "radiostatusevent", stack=telemetry_stack)
         assert fc_radio["event_name"] == "radiostatusevent"
         assert fc_radio["response"] == [4660, 1281, 180, 175, 90, 40, 42]
         assert all(type(v) is int for v in fc_radio["response"])
         assert fc_radio["response"][0] > 255  # rxerrors Uint16 > 255
 
-        radio = await _poll_event_until_populated(
-            telemetry_stack.base_url, "/radioservice", "radiostatusevent", stack=telemetry_stack
-        )
+        radio = await _poll_event_until_populated(telemetry_stack.base_url, "/radioservice", "radiostatusevent", stack=telemetry_stack)
         assert radio["event_name"] == "radiostatusevent"
         assert radio["response"] == [300, 512, 195, 190, 85, 30, 32]
         assert all(type(v) is int for v in radio["response"])
         assert radio["response"][0] > 255  # rxerrors Uint16 > 255
 
-    async def test_apogeedetectservice_strict_boolean_true_and_false_events(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_apogeedetectservice_strict_boolean_true_and_false_events(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Verify ApogeeDetectService boolean events deserialize as strict bool True and False."""
         results = await _poll_multiple_events_in_namespace(
             telemetry_stack.base_url,
@@ -565,20 +500,16 @@ class TestTelemetry17Services:
 
         chute_val = results["newmainparachutedetected"]["response"]
         assert results["newmainparachutedetected"]["event_name"] == "newmainparachutedetected"
-        assert type(chute_val) is bool and chute_val is False, (
-            f"Expected strict bool False, got {chute_val!r} ({type(chute_val).__name__})"
-        )
+        assert type(chute_val) is bool and chute_val is False, f"Expected strict bool False, got {chute_val!r} ({type(chute_val).__name__})"
 
-    async def test_servo_and_secservo_valve_state_events(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_servo_and_secservo_valve_state_events(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Verify all 5 ServoService and 2 SecServoService valve state telemetry events (strict int)."""
         servo_expected = {
             "newoxidizermainvalveevent": 1,
             "newoxidizerventvalveevent": 0,
             "newoxidizerdumpvalveevent": 1,
-            "newpressurefeedmainevent": 1,
-            "newpressurefeedventevent": 0,
+            "newpressurefeedmainvalveevent": 1,
+            "newpressurefeedventvalveevent": 0,
         }
         servo_results = await _poll_multiple_events_in_namespace(
             telemetry_stack.base_url,
@@ -629,61 +560,27 @@ class TestTelemetry17Services:
         expected_value: int,
     ) -> None:
         """Verify scalar uint8 events (strict int) for Engine, Primer, FileLoggers, Recovery, Main."""
-        payload = await _poll_event_until_populated(
-            telemetry_stack.base_url, namespace, event_name, stack=telemetry_stack
-        )
+        payload = await _poll_event_until_populated(telemetry_stack.base_url, namespace, event_name, stack=telemetry_stack)
         assert set(payload.keys()) == {"event_name", "response"}
         assert payload["event_name"] == event_name
         val = payload["response"]
         assert type(val) is int and val == expected_value, (
-            f"Expected strict int {expected_value} on {namespace}:{event_name}, "
-            f"got {val!r} ({type(val).__name__})"
+            f"Expected strict int {expected_value} on {namespace}:{event_name}, got {val!r} ({type(val).__name__})"
         )
 
-    async def test_sysstatservice_namespace_connects_and_responds(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
-        """Passing characterization check: /sysstatservice connects and responds (not dead/timeout)."""
-        payload = await _poll_event_until_populated(
-            telemetry_stack.base_url, "/sysstatservice", "newsystemusage", stack=telemetry_stack
-        )
+    async def test_sysstatservice_decodes_float32_struct(self, telemetry_stack: LiveSomeIpStack) -> None:
+        """SysStatType is 3 x float32 as the definition says."""
+        payload = await _poll_event_until_populated(telemetry_stack.base_url, "/sysstatservice", "newsystemusage", stack=telemetry_stack)
         assert payload["event_name"] == "newsystemusage"
-        assert isinstance(payload["response"], list)
-        assert len(payload["response"]) == 3
-
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN CONTRACT DRIFT: SysStatType is float32 in system_definition/srp-simulations vs Uint8 in srp-app",
-    )
-    async def test_sysstatservice_float32_contract_drift(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
-        """First verify /sysstatservice responds (fails hard on timeout/error), then assert float32."""
-        # _poll_event_until_populated raises TimeoutError/RuntimeError if dead or errored,
-        # which will NOT be caught by raises=AssertionError above.
-        payload = await _poll_event_until_populated(
-            telemetry_stack.base_url, "/sysstatservice", "newsystemusage", stack=telemetry_stack
-        )
-        if not isinstance(payload, dict) or payload.get("event_name") != "newsystemusage":
-            raise RuntimeError(f"Unexpected /sysstatservice payload shape: {payload!r}")
-        if not isinstance(payload.get("response"), list) or len(payload["response"]) != 3:
-            raise RuntimeError(f"Unexpected /sysstatservice response list: {payload!r}")
-
-        # Narrow xfail assertion: exact expected float32 array vs corrupted Uint8 bytes
         assert payload["response"] == pytest.approx([42.5, 31.25, 67.5], rel=1e-4)
 
-    async def test_multi_client_room_isolation(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_multi_client_room_isolation(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Two clients on the same namespace both get responses with strict room=sid unicast isolation."""
         namespace = "/engineservice"
         event_name = "currentmode"
 
         # Ensure telemetry has arrived before running isolation check
-        await _poll_event_until_populated(
-            telemetry_stack.base_url, namespace, event_name, stack=telemetry_stack
-        )
+        await _poll_event_until_populated(telemetry_stack.base_url, namespace, event_name, stack=telemetry_stack)
 
         client_a = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
         client_b = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
@@ -708,12 +605,8 @@ class TestTelemetry17Services:
             errors.append(("B", payload))
 
         try:
-            await client_a.connect(
-                telemetry_stack.base_url, namespaces=[namespace], transports=["websocket"]
-            )
-            await client_b.connect(
-                telemetry_stack.base_url, namespaces=[namespace], transports=["websocket"]
-            )
+            await client_a.connect(telemetry_stack.base_url, namespaces=[namespace], transports=["websocket"])
+            await client_b.connect(telemetry_stack.base_url, namespaces=[namespace], transports=["websocket"])
 
             # Client A polls -> ONLY Client A receives response; Client B must NOT receive it
             await client_a.emit(event_name, "Requesting event data", namespace=namespace)
@@ -740,23 +633,17 @@ class TestTelemetry17Services:
             if client_a.connected:
                 await client_a.disconnect()
 
-    async def test_client_disconnect_and_clean_reconnect(
-        self, telemetry_stack: LiveSomeIpStack
-    ) -> None:
+    async def test_client_disconnect_and_clean_reconnect(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Disconnecting a Socket.IO client cleans up cleanly and subsequent connections work."""
         namespace = "/envapp"
         event_name = "newoxidizerpressevent"
 
         # 1. Connect, poll, and explicitly disconnect
-        first = await _poll_event_until_populated(
-            telemetry_stack.base_url, namespace, event_name, stack=telemetry_stack
-        )
+        first = await _poll_event_until_populated(telemetry_stack.base_url, namespace, event_name, stack=telemetry_stack)
         assert first["response"] == pytest.approx(45.25, abs=1e-6)
 
         # 2. Connect a fresh client to the same namespace and verify telemetry still flows cleanly
-        second = await _poll_event_until_populated(
-            telemetry_stack.base_url, namespace, event_name, stack=telemetry_stack
-        )
+        second = await _poll_event_until_populated(telemetry_stack.base_url, namespace, event_name, stack=telemetry_stack)
         assert second["event_name"] == event_name
         assert second["response"] == pytest.approx(45.25, abs=1e-6)
         assert telemetry_stack.backend.is_running
@@ -770,7 +657,7 @@ async def test_dynamic_telemetry_value_change_and_unpopulated_none(
     dynamic_scenario: dict[str, list[dict[str, Any]]] = {
         "EnvApp": [
             {"event": "newTempEvent_1", "value": -100, "seconds_after_start": 0.2},  # -10.0 C
-            {"event": "newTempEvent_1", "value": 250, "seconds_after_start": 1.2},   # +25.0 C
+            {"event": "newTempEvent_1", "value": 250, "seconds_after_start": 1.2},  # +25.0 C
         ],
         "ApogeeDetectService": [
             {"event": "newApogeeDetected", "value": False, "seconds_after_start": 0.2},
@@ -805,10 +692,12 @@ async def test_dynamic_telemetry_value_change_and_unpopulated_none(
             updated.set()
 
         for ns in ("/envapp", "/apogeedetectservice"):
+
             def _make_err(ns_name: str):
                 async def _on_err(payload: Any) -> None:
                     errors.append((ns_name, payload))
                     updated.set()
+
                 return _on_err
 
             client.on("event_error", _make_err(ns), namespace=ns)
@@ -861,25 +750,17 @@ async def test_dynamic_telemetry_value_change_and_unpopulated_none(
                     and any(v == pytest.approx(25.0) for v in observed_temps)
                     and len(observed_temps) >= 2
                 )
-                has_apogee_transition = (
-                    (False in observed_apogees)
-                    and (True in observed_apogees)
-                    and len(observed_apogees) >= 2
-                )
+                has_apogee_transition = (False in observed_apogees) and (True in observed_apogees) and len(observed_apogees) >= 2
                 if has_temp_transition and has_apogee_transition:
                     break
 
-            assert len(observed_temps) >= 2 and any(
-                v == pytest.approx(-10.0) for v in observed_temps
-            ) and any(v == pytest.approx(25.0) for v in observed_temps), (
-                f"Did not observe dynamic EnvApp temperature transition (-10.0 <-> 25.0); "
-                f"observed={observed_temps!r}"
-            )
-            assert len(observed_apogees) >= 2 and (False in observed_apogees) and (
-                True in observed_apogees
-            ), (
-                f"Did not observe dynamic ApogeeDetectService bool transition (False <-> True); "
-                f"observed={observed_apogees!r}"
+            assert (
+                len(observed_temps) >= 2
+                and any(v == pytest.approx(-10.0) for v in observed_temps)
+                and any(v == pytest.approx(25.0) for v in observed_temps)
+            ), f"Did not observe dynamic EnvApp temperature transition (-10.0 <-> 25.0); observed={observed_temps!r}"
+            assert len(observed_apogees) >= 2 and (False in observed_apogees) and (True in observed_apogees), (
+                f"Did not observe dynamic ApogeeDetectService bool transition (False <-> True); observed={observed_apogees!r}"
             )
         finally:
             if client.connected:

@@ -90,6 +90,25 @@ class _FakeSocket implements sio.Socket {
 
 void main() {
   group('EventService', () {
+    test('reports offline when the backend cannot be reached at page load',
+        () {
+      late _FakeSocket fakeSocket;
+      final states = <bool>[];
+      final service = EventService(
+        socketFactory: (uri, opts) {
+          fakeSocket = _FakeSocket();
+          return fakeSocket;
+        },
+      );
+      service.onConnectionStateChanged(states.add);
+      service.initializeSocket('envapp', 'newtempevent_1');
+
+      fakeSocket.trigger('connect_error', 'Connection refused');
+
+      expect(states, [false]);
+      service.dispose();
+    });
+
     test(
         'configures websocket + disableAutoConnect + forceNew and registers listeners before connect',
         () {
@@ -126,10 +145,10 @@ void main() {
     });
 
     test(
-        'parses String JSON, Map<String, dynamic>, Map<dynamic, dynamic>, null -> "-", and ignores malformed payloads',
+        'parses String JSON, Map<String, dynamic>, Map<dynamic, dynamic>, null, and ignores malformed payloads',
         () {
       late _FakeSocket fakeSocket;
-      final received = <String>[];
+      final received = <dynamic>[];
 
       final service = EventService(
         pollInterval: const Duration(milliseconds: 50),
@@ -157,7 +176,7 @@ void main() {
         'newtempevent_1',
         <dynamic, dynamic>{'event_name': 'newtempevent_1', 'response': 99.1},
       );
-      // 4. response == null -> '-' (NOT literal 'null')
+      // 4. response == null is passed on as null
       fakeSocket.trigger(
         'newtempevent_1',
         <String, dynamic>{'event_name': 'newtempevent_1', 'response': null},
@@ -170,7 +189,7 @@ void main() {
       // 6. Malformed JSON string -> ignored without throwing
       fakeSocket.trigger('newtempevent_1', '{not-valid-json');
 
-      expect(received, ['23.5', '42', '99.1', '-']);
+      expect(received, [23.5, 42, 99.1, null]);
 
       service.dispose();
     });

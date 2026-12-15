@@ -1,0 +1,193 @@
+name: Regenerate from system_definition
+
+# Bumps the system_definition submodule to upstream master, runs `make generate` and the unit
+# tests, and keeps one PR (branch bot/regenerate) with the bump and the output in a single commit.
+# The branch is only pushed when its content changes, and never over a commit the bot did not make.
+# The PR is always a draft: a definition change usually needs re-recorded contract goldens and new e2e
+# telemetry expectations, which only a person can review. Its body shows any generation or unit-test error.
+#
+# It uses the built-in GITHUB_TOKEN. GitHub does not start other workflows for pushes made with it,
+# so CI runs on the bot's PR when a person pushes the re-recorded goldens (or closes and reopens it).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
+  repository_dispatch:
+    types:
+      - system-definition-updated
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: regenerate
+  cancel-in-progress: false
+
+env:
+  BOT_BRANCH: bot/regenerate
+  BOT_NAME: github-actions[bot]
+  BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+jobs:
+  regenerate:
+    name: Bump system_definition and regenerate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout srp-app with the system_definition submodule
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
+          submodules: true
+          fetch-depth: 0
+
+      - name: Bump system_definition to upstream master
+        id: bump
+        run: |
+          git -C system_definition fetch --quiet origin master
+          git -C system_definition checkout --quiet --detach FETCH_HEAD
+          echo "sha=$(git -C system_definition rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      # An invalid upstream definition still gets a (draft) PR, so its authors see the error.
+      - name: Generate
+        id: generate
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          make generate 2>&1 | tee "$RUNNER_TEMP/generate.log"
+
+      - name: Run unit tests
+        id: unit
+        if: steps.generate.outcome == 'success'
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          set -o pipefail
+          make test-unit 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+
+      - name: Commit the bump and the generated output, push only when the bot branch differs
+        id: commit
+        run: |
+          git config user.name "$BOT_NAME"
+          git config user.email "$BOT_EMAIL"
+          # The branch is the bot's only if every commit on it was authored AND committed by the bot:
+          # an amended bot commit keeps the bot as author but has a person as committer.
+          owned=true
+          remote_tip=""
+          if git fetch --quiet origin "$BOT_BRANCH" 2>/dev/null; then
+            remote_tip=$(git rev-parse FETCH_HEAD)
+            if git log --format='%ae %ce' "HEAD..$remote_tip" | grep -vxF "$BOT_EMAIL $BOT_EMAIL" >/dev/null; then
+              owned=false
+            fi
+          fi
+          echo "owned=$owned" >> "$GITHUB_OUTPUT"
+
+          git add system_definition generated desktop/lib/generated
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing changed: the default branch already matches system_definition master."
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          if [ "$owned" = false ]; then
+            echo "::warning::$BOT_BRANCH has commits the bot did not make; leaving it alone"
+            exit 0
+          fi
+          git checkout --quiet -B "$BOT_BRANCH"
+          git commit --quiet -m "chore: regenerate from system_definition ${{ steps.bump.outputs.sha }}"
+          if [ -n "$remote_tip" ] && git diff --quiet "$remote_tip" HEAD; then
+            echo "$BOT_BRANCH already has this content; not pushing"
+            exit 0
+          fi
+          git push --force-with-lease="$BOT_BRANCH:$remote_tip" origin "HEAD:refs/heads/$BOT_BRANCH"
+
+      - name: Open or update the PR
+        if: steps.commit.outputs.changed == 'true' && steps.commit.outputs.owned == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
+          SHA: ${{ steps.bump.outputs.sha }}
+          GENERATE_OUTCOME: ${{ steps.generate.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+        run: |
+          body="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "Bumps \`system_definition\` to upstream master (\`$SHA\`) and regenerates with \`make generate\`."
+            echo ""
+            echo "Opened by the [regenerate workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+            echo "Review the diff of \`generated/system.json\`: it is the contract change. See docs/codegen.md."
+          } > "$body"
+          append_failure() {
+            {
+              echo ""
+              echo "## $1"
+              echo ""
+              echo "Output:"
+              echo ""
+              echo '```'
+              echo "$2"
+              echo '```'
+            } >> "$body"
+          }
+          {
+            echo ""
+            echo "## Before marking this ready"
+            echo ""
+            echo "- Re-record the contract goldens (\`python -m tests.contract.record\`) and review their diff."
+            echo "- Give every new event a telemetry expectation in \`tests/e2e_web\` (\`E2E_TELEMETRY_SCENARIO\`)."
+            echo "- Check \`srp_app.json\` for controls, confirmations and scaling of new methods and events."
+          } >> "$body"
+          if [ "$GENERATE_OUTCOME" != "success" ]; then
+            append_failure "Code generation failed" "$(tail -n 80 "$RUNNER_TEMP/generate.log")"
+            echo "The generated files in this PR are not updated: only the submodule is bumped." >> "$body"
+          elif [ "$UNIT_OUTCOME" != "success" ]; then
+            summary=$(sed -n '/short test summary info/,$p' "$RUNNER_TEMP/unit-tests.log" | tail -n 80)
+            [ -n "$summary" ] || summary=$(tail -n 80 "$RUNNER_TEMP/unit-tests.log")
+            append_failure "Unit tests failed" "$summary"
+          fi
+          title="Regenerate from system_definition $SHA"
+          number=$(gh pr list --head "$BOT_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            gh pr create --head "$BOT_BRANCH" --base "$BASE_BRANCH" --title "$title" --body-file "$body" --draft
+          else
+            gh pr edit "$number" --title "$title" --body-file "$body"
+          fi
+
+      - name: Close the PR when nothing is left to regenerate
+        if: steps.commit.outputs.changed == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNED: ${{ steps.commit.outputs.owned }}
+        run: |
+          number=$(gh pr list --head "$BOT_BRANCH" --state open --json number --jq '.[0].number // empty')
+          [ -n "$number" ] || exit 0
+          if [ "$OWNED" = true ]; then
+            gh pr close "$number" --delete-branch --comment "The default branch already matches system_definition master."
+          else
+            gh pr close "$number" --comment "The default branch already matches system_definition master. The branch has commits the bot did not make, so it is kept."
+          fi
+
+      - name: Fail the run when generation or the unit tests failed
+        if: steps.generate.outcome == 'failure' || steps.unit.outcome == 'failure'
+        env:
+          SHA: ${{ steps.bump.outputs.sha }}
+          PR_NOTE: ${{ steps.commit.outputs.owned == 'true' && 'see the draft PR' || 'the bot branch has commits by a person, so the PR was not updated' }}
+        run: |
+          echo "ERROR: generation or unit tests failed against system_definition $SHA; $PR_NOTE" >&2
+          exit 1

@@ -136,9 +136,10 @@ def test_csv_recording_cancel_stop_preview_and_download_e2e(
     expect(page.get_by_text("timestamp", exact=True)).to_be_visible(timeout=10_000)
     # Verify recorded telemetry row values render inside the CSV data table
     # (Flutter's SliverList merges row cells into a group text node; matching the exact
-    # consecutive pressure columns 18.75, 45.25, 30.50 cannot false-match timestamps).
+    # consecutive EnvApp pressure columns, in event-id order 45.25, 30.50, 18.75, cannot
+    # false-match timestamps).
     expect(
-        page.get_by_text(re.compile(r"\b18\.75\s+45\.25\s+30\.50\b")).first
+        page.get_by_text(re.compile(r"\b45\.25\s+30\.50\s+18\.75\b")).first
     ).to_be_visible(timeout=10_000)
 
     # 5. Navigate back to AppShell and click 'Pobierz CSV' -> capture real browser download

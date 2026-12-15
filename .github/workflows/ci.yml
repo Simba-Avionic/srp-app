@@ -20,23 +20,11 @@ jobs:
     name: Python unit & wire contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: srp-app
     steps:
-      - name: Checkout srp-app
+      - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
-          path: srp-app
-
-      - name: Checkout system_definition (required on push & same-repo PRs)
-        id: checkout_sysdef
-        uses: actions/checkout@v4
-        continue-on-error: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        with:
-          repository: Simba-Avionic/system_definition
-          path: system_definition
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
+          submodules: true
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -44,52 +32,74 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: |
-            srp-app/requirements.txt
-            srp-app/requirements-dev.txt
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install Python test dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Check generated files are up to date
+        run: make generate-check
+
       - name: Run unit tests
         env:
           CI: "true"
+        run: pytest tests/unit -v
+
+  lint:
+    name: Python lint & types (codegen, api, proxy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout srp-app
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install Python dependencies
         run: |
-          if [ -d "${{ github.workspace }}/system_definition/someip" ]; then
-            export SYSTEM_DEFINITION_DIR="${{ github.workspace }}/system_definition"
-          elif [ "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}" = "true" ]; then
-            echo "ERROR: system_definition/someip missing on non-fork run" >&2
-            exit 1
-          fi
-          pytest tests/unit -v
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Ruff (lint + format check)
+        run: make lint
+
+      - name: Mypy
+        run: make type-check
 
   python-someip-integration:
-    name: SOME/IP 17-service integration & safety
+    name: SOME/IP 17-service integration, safety & wire contract
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
         working-directory: srp-app
     steps:
-      - name: Checkout srp-app
+      - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
           path: srp-app
+          submodules: true
 
       - name: Checkout srp-simulations
         uses: actions/checkout@v4
         with:
           repository: Simba-Avionic/srp-simulations
           path: srp-simulations
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
-      - name: Checkout system_definition
-        uses: actions/checkout@v4
-        with:
-          repository: Simba-Avionic/system_definition
-          path: system_definition
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
+      # srp-simulations reads ../system_definition; point it at the submodule so both sides use the pinned commit.
+      - name: Link system_definition next to srp-simulations
+        working-directory: ${{ github.workspace }}
+        run: ln -s srp-app/system_definition system_definition
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -117,10 +127,14 @@ jobs:
         env:
           CI: "true"
           SRP_SIMULATIONS_DIR: ${{ github.workspace }}/srp-simulations
-          SYSTEM_DEFINITION_DIR: ${{ github.workspace }}/system_definition
         run: |
           mkdir -p test-results
           pytest tests/integration -v --basetemp=test-results/integration-tmp
+
+      - name: Run the wire contract against the golden recordings
+        env:
+          CI: "true"
+        run: pytest tests/contract -m contract -v --basetemp=test-results/contract-tmp
 
       - name: Upload backend and simulator logs on failure
         if: failure()
@@ -154,7 +168,7 @@ jobs:
           cache: true
 
       - name: Install Flutter packages
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Analyze Dart & Flutter code
         run: flutter analyze --no-pub
@@ -200,10 +214,23 @@ jobs:
               nginx:1.27-alpine \
               /docker-entrypoint.sh sh -ec '
                 grep -q "server 127.0.0.1:5000;" /etc/nginx/conf.d/default.conf
-                ! grep -q "\${PROXY_UPSTREAM}" /etc/nginx/conf.d/default.conf
+                # set -e ignores a command negated with !, so fail by hand.
+                if grep -q "\${PROXY_UPSTREAM}" /etc/nginx/conf.d/default.conf; then
+                  echo "PROXY_UPSTREAM left unsubstituted" >&2
+                  exit 1
+                fi
                 grep -q "location = /config.json" /etc/nginx/conf.d/default.conf
                 grep -q "no-store, no-cache, must-revalidate" /etc/nginx/conf.d/default.conf
                 nginx -t >&2
+                # Routing: any page load gets the app; POSTs and /save/ go to the (absent, so 502) backend.
+                nginx >&2
+                wget -qO /tmp/index http://127.0.0.1/index.html
+                for page in /admin /admin/ /x/admin /docs; do
+                  wget -qO /tmp/page "http://127.0.0.1$page"
+                  cmp -s /tmp/index /tmp/page || { echo "GET $page did not get the app" >&2; exit 1; }
+                done
+                wget -S -qO- --post-data= http://127.0.0.1/mainservice/setmode 2>&1 | grep -q " 502 " || { echo "POST did not reach the backend" >&2; exit 1; }
+                wget -S -qO- http://127.0.0.1/save/data 2>&1 | grep -q " 502 " || { echo "GET /save/ did not reach the backend" >&2; exit 1; }
                 cat /usr/share/nginx/html/config.json
               '
           )
@@ -232,24 +259,22 @@ jobs:
       run:
         working-directory: srp-app
     steps:
-      - name: Checkout srp-app
+      - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
           path: srp-app
+          submodules: true
 
       - name: Checkout srp-simulations
         uses: actions/checkout@v4
         with:
           repository: Simba-Avionic/srp-simulations
           path: srp-simulations
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
 
-      - name: Checkout system_definition
-        uses: actions/checkout@v4
-        with:
-          repository: Simba-Avionic/system_definition
-          path: system_definition
-          token: ${{ secrets.SIMBA_REPO_TOKEN || github.token }}
+      # srp-simulations reads ../system_definition; point it at the submodule so both sides use the pinned commit.
+      - name: Link system_definition next to srp-simulations
+        working-directory: ${{ github.workspace }}
+        run: ln -s srp-app/system_definition system_definition
 
       - name: Download Flutter Web build artifact
         uses: actions/download-artifact@v4
@@ -286,7 +311,6 @@ jobs:
         env:
           CI: "true"
           SRP_SIMULATIONS_DIR: ${{ github.workspace }}/srp-simulations
-          SYSTEM_DEFINITION_DIR: ${{ github.workspace }}/system_definition
           SRP_LOGS_DIR: ${{ github.workspace }}/srp-app/logs
         run: pytest tests/e2e_web -v --timeout=180
 

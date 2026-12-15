@@ -51,114 +51,25 @@ Created with Flutter and Dart.
 * The UI communicates with the Server using REST APIs for method calls and Socket.IO for real-time event communication.  
 * It receives responses or events from the Server and presents them to the user.
 
-**Parsing json files**  
-Application is designed to be auto generated on the base of JSON files. In order to achieve auto-generated result files go to `proxy/parsers` and generate desired files.
+### Change the system
 
-### Dodawanie nowego serwisu (package)
+The application is generated from two inputs: `system_definition/` (the SOME/IP contract, a git submodule) and `srp_app.json` (what the contract cannot say). Nothing per service is written by hand. See [docs/codegen.md](docs/codegen.md) for the full design.
 
-Nowy „package” w tym projekcie to **nowy serwis SOME/IP** zdefiniowany w `system_definition/`. Na jego podstawie generowany jest kod backendu (proxy + API) i dane frontendu (Flutter).
+Clone with the submodule:
 
-#### Krok 1 — Definicja w `system_definition`
-
-Utwórz katalog z plikami JSON, wzorując się na istniejących serwisach, np. `system_definition/someip/engine_service/`.
-
-**`service.json`** — główna definicja serwisu:
-
-```json
-{
-    "include": [],
-    "package": "srp.apps",
-    "someip": {
-        "EngineService": {
-            "service_id": 518,
-            "major_version": 1,
-            "minor_version": 0,
-            "methods": { ... },
-            "events": { ... }
-        }
-    }
-}
+```bash
+git clone --recurse-submodules https://github.com/Simba-Avionic/srp-app.git
+# or, in an existing clone:
+git submodule sync && git submodule update --init
 ```
 
-| Pole | Co ustawić | Dlaczego |
-|------|------------|----------|
-| `package` | Namespace logiczny, np. `srp.apps`, `srp.env` | Grupuje definicje w systemie; musi być spójny z powiązanymi plikami `*_data_type.json` w tym samym obszarze (oxidizer EC, FC itd.) |
-| `someip.<NazwaSerwisu>` | Unikalna nazwa klasy serwisu, np. `EngineService` | Z niej powstają pliki `engineservice.py`, `engineservice_dataclass.py`, namespace API `/engineservice` |
-| `service_id` | ID z definicji ECU | Musi odpowiadać ID serwisu na docelowym komputerze — inaczej Service Discovery nie znajdzie ECU |
-| `methods` / `events` | ID, typy wejścia/wyjścia | Określają REST endpointy (`POST /serwis/metoda`) i eventy Socket.IO |
+To add or change a service, method or event:
 
-Jeśli serwis używa złożonych struktur danych, dodaj też plik `*_data_type.json` w tym samym katalogu (wzór: `sys_stat_data_type.json`).
+1. Edit the definition in `system_definition` (or bump the submodule to a newer commit: `git -C system_definition pull origin master`), and edit `srp_app.json` if the app needs extra information.
+2. Run `make generate`. It rewrites `generated/system.json` and `desktop/lib/generated/system.g.dart`.
+3. Run `make check` (generated files, lint, types, unit tests), then commit the submodule bump, `srp_app.json` and the generated files together.
 
-#### Krok 2 — Generowanie kodu backendu
-
-Uruchamiaj skrypty z aktywnym venv, z katalogu głównego projektu. **Przed uruchomieniem** ustaw ścieżkę do `system_definition/someip` w bloku `if __name__ == "__main__"` każdego parsera (domyślnie w repo mogą być stare ścieżki):
-
-```python
-process_directory(Path(__file__).resolve().parent / "../../system_definition/someip")
-```
-
-**1. Generating dataclasses** (`proxy/parsers/json_to_dataclass.py`):
-- generuje `proxy/app/dataclasses/<serwis>_dataclass.py` i `structs.py`
-- po generacji sprawdź importy i typy
-
-**2. Generating services** (`proxy/parsers/json_to_service_class.py`):
-- generuje `proxy/app/services/<serwis>.py` (manager SOME/IP)
-- **automatycznie inkrementuje `NEXT_PORT`** w `proxy/app/config.json` — każdy nowy serwis dostaje kolejny port UDP lokalny (10319, 10320, …)
-- po generacji zweryfikuj przypisany port w wygenerowanym pliku
-
-**3. Generating APIs** (`proxy/parsers/gen_api.py`):
-- dodaj import nowego `*Manager` do listy `manager_classes`
-- uruchom skrypt — generuje `api/<serwis>/router.py` i `api/<serwis>/socketio.py`
-
-#### Krok 3 — Podpięcie w `api/app.py`
-
-Dla każdego nowego serwisu:
-
-```python
-from api.<serwis>.router import router as <serwis>_router
-from api.<serwis>.socketio import register_<serwis>_socketio
-from proxy.app.services.<serwis> import initialize_<serwis>
-```
-
-Następnie:
-1. `app.include_router(<serwis>_router)` — tylko jeśli serwis ma metody (router)
-2. `register_<serwis>_socketio(sio)` — jeśli serwis ma eventy
-3. Dodaj `async def run_<serwis>(sd): await initialize_<serwis>(sd)`
-4. W `lifespan` dodaj `asyncio.create_task(run_<serwis>(sd_instance))` oraz obsługę `cancel` przy shutdown
-
-#### Krok 4 — Frontend (Flutter)
-
-1. W `desktop/lib/generate/generate_data.dart` ustaw ścieżkę do `system_definition/someip`
-2. Uruchom **sam plik** (`dart run desktop/lib/generate/generate_data.dart`), nie cały projekt
-3. Skopiuj wyjście z konsoli
-4. Wklej mapę serwisu do `desktop/lib/views/home.dart` i dodaj `ServiceWidget`:
-
-```dart
-ServiceWidget(
-  serviceName: engineService['serviceName'],
-  serviceId: engineService['serviceId'],
-  methods: engineService['methods'],
-  events: engineService['events'],
-),
-```
-
-Maksymalnie 2 widgety w rzędzie; między rzędami `SizedBox(height: 10)`.
-
-#### Krok 5 — Docker / nginx (jeśli używasz kontenerów)
-
-Po dodaniu serwisu z metodami lub eventami dopisz jego namespace (małymi literami) do regex w `desktop/nginx/nginx.conf.template`, np.:
-
-```
-location ~ ^/(engineservice|...|nowyserwis|save)(/.*)?$ {
-```
-
-Bez tego nginx nie przekieruje ruchu API/WebSocket do proxy i UI nie połączy się z nowym serwisem.
-
-#### Krok 6 — Weryfikacja
-
-- Uruchom backend i sprawdź logi w `logs/`
-- Dla testów lokalnych bez ECU: `proxy/app/testing/` (dostępne mocki engine i env)
-- Pamiętaj: **brak walidacji typów** na wejściu metod — podawaj poprawne typy zgodnie z `service.json`
+CI runs `make generate-check` and fails if the committed output does not match the inputs. When `system_definition` changes upstream, the regenerate workflow (`.github/workflows/regenerate.yml`, daily or on demand) bumps the submodule, regenerates and opens or updates one PR from `bot/regenerate`; review the diff of `generated/system.json`, which is the contract change. The PR is always a draft: re-record the contract goldens and add e2e telemetry expectations for new events before marking it ready. If generation or the unit tests fail, the PR shows the error. The workflow pushes `bot/regenerate` only when its content changes, and never over a commit it did not make while that commit is unmerged; once the PR is merged, even by squash or rebase, it takes the branch back. If the branch has a person's commits and no open or merged PR, the run fails until someone merges or deletes the branch.
 
 ---
 
@@ -177,10 +88,8 @@ Edytuj `proxy/app/config.json`:
 | Parametr | Przykład | Co robi | Dlaczego to ustawić |
 |----------|----------|---------|---------------------|
 | `MULTICAST_GROUP` | `224.224.224.245` | Adres multicast SOME/IP SD | Musi być zgodny z siecią ECU i biblioteką someipy |
-| `INTERFACE_IP` | `192.168.10.49` | IP interfejsu, na którym proxy binduje porty UDP (10319–10335) | **Najważniejszy parametr** — ustaw IP maszyny (np. RPi) w sieci, w której siedzą ECU |
-| `INTERFACE_IP_FINAL` | `10.101.0.1` | Zarezerwowane na przyszłość | Obecnie nieużywane w kodzie, można zostawić domyślne |
+| `INTERFACE_IP` | `192.168.10.49` | IP interfejsu, na którym proxy binduje porty UDP klientów (`client_port_base` z `srp_app.json` plus indeks usługi; dziś 10319–10335 dla 17 usług) | **Najważniejszy parametr** — ustaw IP maszyny (np. RPi) w sieci, w której siedzą ECU |
 | `SD_PORT` | `30490` | Port Service Discovery | Standardowy port SOME/IP SD |
-| `NEXT_PORT` | `10260` | Licznik portów dla generatora serwisów | Inkrementowany automatycznie przez `json_to_service_class.py`; ręczna zmiana potrzebna tylko przy konfliktach portów |
 
 **Przed startem** na hoście (wymagane przez someipy):
 
@@ -251,9 +160,7 @@ Aplikacja web w kontenerze łączy się z API przez nginx (ten sam origin). Przy
 
 
 **Additional informations:**  
-Saved data is in desktop/data/csv/data.csv . Verify it is saving correctly, as saving is done as a background task with yield so data shall appear already while saving.
+Saved data is in `desktop/data/csv/data.csv` (or `$SRP_CSV_DATA_DIR/data.csv`). Rows are written while recording, so data appears in the file during a session. If the existing file has a different header (the system changed), it is rotated to a new file instead of being appended to.
 
-To perform testing go to app/testing. Only tests for engine and env are added. Run server, test files and desktop. 
-
-Remember there is no type checking for method’s input so pay attention.
+How to run the test suites is in [docs/TESTING.md](docs/TESTING.md).
 

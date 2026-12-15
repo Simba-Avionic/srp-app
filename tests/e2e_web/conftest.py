@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-import json
 import os
-from pathlib import Path
 import re
 import shutil
 import tempfile
-from typing import Any, Iterator
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 import httpx
+import pytest
 from playwright.sync_api import (
     Browser,
     BrowserContext,
@@ -23,8 +24,10 @@ from playwright.sync_api import (
     expect,
     sync_playwright,
 )
-import pytest
 
+from codegen.model import MethodSpec as ManifestMethodSpec
+from codegen.model import ServiceSpec
+from tests import manifest_helpers
 from tests.conftest import REPO_ROOT, LiveSomeIpStack, start_live_someip_stack
 from tests.harness import SrpWebProxyServer
 
@@ -35,208 +38,28 @@ E2E_ADMIN_PASSWORD = "rocket-e2e-secret-42"
 
 WEB_BUILD_DIR = REPO_ROOT / "desktop" / "build" / "web"
 WEB_INDEX_HTML = WEB_BUILD_DIR / "index.html"
-SERVICES_CONFIG_DART = REPO_ROOT / "desktop" / "lib" / "data" / "services_config.dart"
 TEST_RESULTS_DIR = REPO_ROOT / "test-results" / "e2e_web"
 
 _LOG_TAIL_CHARS = 32_768
-_RPC_CALL_LINE_RE = re.compile(
-    r"[A-Za-z_]\w*\.[A-Za-z_]\w*\([^)]*\)\s+called from\s+\S+"
-)
+_RPC_CALL_LINE_RE = re.compile(r"[A-Za-z_]\w*\.[A-Za-z_]\w*\([^)]*\)\s+called from\s+\S+")
 
 
-@dataclass(frozen=True)
-class MethodSpec:
-    """Data-driven specification of a single UI actuation method."""
-
-    name: str
-    method_id: int
-    in_type: str
-    sim_method: str | None = None  # Defaults to ``name`` when identical
-
-    @property
-    def effective_sim_method(self) -> str:
-        return self.sim_method or self.name
-
-    @property
-    def is_valve(self) -> bool:
-        return "Valve" in self.name and self.in_type != "void"
-
-    @property
-    def is_set_mode(self) -> bool:
-        return self.name == "SetMode" and self.in_type != "void"
+# The UI renders every service of the generated model (desktop/lib/generated/system.g.dart), in id order.
+UI_SERVICES: tuple[ServiceSpec, ...] = manifest_helpers.services()
+UI_SERVICE_NAMES: tuple[str, ...] = tuple(service.name for service in UI_SERVICES)
+SEND_SUFFIX = "SEND"
+CONFIRM_SEND_LABEL = "SEND"
+CONFIRM_CANCEL_LABEL = "CANCEL"
 
 
-@dataclass(frozen=True)
-class EventSpec:
-    """Data-driven specification of a single UI telemetry event."""
-
-    name: str
-    event_id: int
-
-
-@dataclass(frozen=True)
-class UiServiceSpec:
-    """Data-driven specification of an active Flutter Web service card.
-
-    Adding the remaining 9 Flight Computer services to the UI only requires
-    appending entries to ``UI_SERVICES`` below.
-    """
-
-    service_name: str
-    service_id: int
-    methods: tuple[MethodSpec, ...] = ()
-    events: tuple[EventSpec, ...] = ()
-
-    @property
-    def namespace(self) -> str:
-        return self.service_name.lower().strip()
+def method_button_suffixes(method: ManifestMethodSpec) -> tuple[str, ...]:
+    """Semantic suffix of each button a method shows: one per option, or SEND."""
+    if method.control == "buttons":
+        return tuple(option.label for option in method.options)
+    return (SEND_SUFFIX,)
 
 
-# Data-driven catalog mirroring desktop/lib/data/services_config.dart (8 active UI services).
-UI_SERVICES: tuple[UiServiceSpec, ...] = (
-    UiServiceSpec(
-        service_name="EngineService",
-        service_id=518,
-        methods=(MethodSpec("SetMode", 2, "uint8"),),
-        events=(EventSpec("CurrentMode", 32769),),
-    ),
-    UiServiceSpec(
-        service_name="EnvApp",
-        service_id=514,
-        events=(
-            EventSpec("newTempEvent_1", 32769),
-            EventSpec("newTempEvent_2", 32770),
-            EventSpec("newTempEvent_3", 32771),
-            EventSpec("newOxidizerPressEvent", 32772),
-            EventSpec("newPressureFeedPressEvent", 32773),
-            EventSpec("newChamberPressEvent1", 32774),
-            EventSpec("newBoardTempEvent1", 32775),
-            EventSpec("newBoardTempEvent2", 32776),
-            EventSpec("newBoardTempEvent3", 32777),
-        ),
-    ),
-    UiServiceSpec(
-        service_name="ServoService",
-        service_id=515,
-        methods=(
-            MethodSpec("SetOxidizerMainValve", 1, "uint8"),
-            MethodSpec("SetOxidizerVentValve", 3, "uint8"),
-            MethodSpec("SetOxidizerDumpValve", 5, "uint8"),
-            MethodSpec("SetPressureFeedMainValve", 7, "uint8"),
-            MethodSpec("SetPressureFeedVentValve", 9, "uint8"),
-        ),
-        events=(
-            EventSpec("newOxidizerMainValveEvent", 32769),
-            EventSpec("newOxidizerVentValveEvent", 32770),
-            EventSpec("newOxidizerDumpValveEvent", 32771),
-            EventSpec("newPressureFeedMainEvent", 32772),
-            EventSpec("newPressureFeedVentEvent", 32773),
-        ),
-    ),
-    UiServiceSpec(
-        service_name="FileLoggerApp",
-        service_id=517,
-        methods=(
-            MethodSpec("Start", 1, "void"),
-            MethodSpec("Stop", 2, "void"),
-        ),
-        events=(EventSpec("LoggingState", 32769),),
-    ),
-    UiServiceSpec(
-        service_name="SecServoService",
-        service_id=525,
-        methods=(
-            MethodSpec("SetEtanolMainValve", 1, "uint8"),
-            MethodSpec("SetEthanolVentValve", 2, "uint8"),
-        ),
-        events=(
-            EventSpec("newEthanolMainValveEvent", 32769),
-            EventSpec("newEthanolVentValveEvent", 32770),
-        ),
-    ),
-    UiServiceSpec(
-        service_name="SysStatService",
-        service_id=522,
-        events=(EventSpec("NewSystemUsage", 32769),),
-    ),
-    UiServiceSpec(
-        service_name="SecEnvApp",
-        service_id=526,
-        events=(
-            EventSpec("newEthanolPressEvent", 32772),
-            EventSpec("newChamberPressEvent2", 32773),
-            EventSpec("newChamberPressEvent3", 32774),
-            EventSpec("newBoardTempEvent1", 32775),
-            EventSpec("newBoardTempEvent2", 32776),
-            EventSpec("newBoardTempEvent3", 32777),
-        ),
-    ),
-    UiServiceSpec(
-        service_name="PrimerService",
-        service_id=516,
-        methods=(MethodSpec("StartPrime", 3, "void"),),
-        events=(EventSpec("primeStatusEvent", 32769),),
-    ),
-)
-
-UI_SERVICE_NAMES: tuple[str, ...] = tuple(s.service_name for s in UI_SERVICES)
-
-
-def parse_flutter_services_config(
-    dart_path: Path = SERVICES_CONFIG_DART,
-) -> tuple[UiServiceSpec, ...]:
-    """Parse ``desktop/lib/data/services_config.dart`` into ``UiServiceSpec`` entries."""
-    raw = dart_path.read_text(encoding="utf-8")
-    # Strip line comments and extract the literal Dart list assigned to serviceDefinitions.
-    no_comments = re.sub(r"//.*", "", raw)
-    match = re.search(
-        r"serviceDefinitions\s*=\s*(\[.*\])\s*;",
-        no_comments,
-        flags=re.DOTALL,
-    )
-    if match is None:
-        raise ValueError(f"Could not locate serviceDefinitions list in {dart_path}")
-
-    json_like = re.sub(r",(\s*[}\]])", r"\1", match.group(1))
-    parsed = json.loads(json_like)
-    specs: list[UiServiceSpec] = []
-    for entry in parsed:
-        methods = tuple(
-            MethodSpec(
-                name=m["name"],
-                method_id=int(m["id"]),
-                in_type=m["in_type"],
-            )
-            for m in entry.get("methods", [])
-        )
-        events = tuple(
-            EventSpec(
-                name=e["name"],
-                event_id=int(e["id"]),
-            )
-            for e in entry.get("events", [])
-        )
-        specs.append(
-            UiServiceSpec(
-                service_name=entry["serviceName"],
-                service_id=int(entry["serviceId"]),
-                methods=methods,
-                events=events,
-            )
-        )
-    return tuple(specs)
-
-
-def assert_ui_services_parity() -> None:
-    """Assert ``UI_SERVICES`` matches ``desktop/lib/data/services_config.dart`` exactly."""
-    dart_specs = parse_flutter_services_config()
-    assert UI_SERVICES == dart_specs, (
-        "UI_SERVICES in tests/e2e_web/conftest.py drifted from "
-        f"{SERVICES_CONFIG_DART}.\nExpected from Dart: {dart_specs}\nActual in Python: {UI_SERVICES}"
-    )
-
-
-# Deterministic multi-service SOME/IP scenario covering all 8 active UI services (--loop).
+# Deterministic SOME/IP scenario giving every event of every UI service a value (--loop).
 E2E_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
     "EngineService": [
         {"event": "CurrentMode", "value": 2, "seconds_after_start": 0.25},
@@ -256,7 +79,6 @@ E2E_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
         {"event": "newOxidizerMainValveEvent", "value": 1, "seconds_after_start": 0.25},
         {"event": "newOxidizerVentValveEvent", "value": 0, "seconds_after_start": 0.25},
         {"event": "newOxidizerDumpValveEvent", "value": 1, "seconds_after_start": 0.25},
-        # system_definition names include "Valve"; matched via SOME/IP event IDs 32772 & 32773
         {"event": "newPressureFeedMainValveEvent", "value": 1, "seconds_after_start": 0.25},
         {"event": "newPressureFeedVentValveEvent", "value": 0, "seconds_after_start": 0.25},
     ],
@@ -284,6 +106,71 @@ E2E_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
     ],
     "PrimerService": [
         {"event": "primeStatusEvent", "value": 1, "seconds_after_start": 0.25},
+    ],
+    "GPSService": [
+        {
+            "event": "GPSStatusEvent",
+            "value": {"latitude": 52.2296756, "longitude": 21.0122393, "altitude": 125.375},
+            "seconds_after_start": 0.25,
+        },
+        {
+            "event": "GPSRMCStatusEvent",
+            "value": {"latitude": 52.2296756, "longitude": 21.0122393, "speed": 15.625, "angle": 182.345},
+            "seconds_after_start": 0.25,
+        },
+        {"event": "GPSVTGStatusEvent", "value": {"trueCourse": 185.25, "relativeSpeed": 16.5}, "seconds_after_start": 0.25},
+    ],
+    "RecoveryService": [
+        {"event": "NewParachuteStatusEvent", "value": 2, "seconds_after_start": 0.25},
+    ],
+    "MainService": [
+        {"event": "CurrentModeStatusEvent", "value": 3, "seconds_after_start": 0.25},
+    ],
+    "FcSysStatService": [
+        {
+            "event": "NewSystemUsage",
+            "value": {"mem_usage": 51.25, "cpu_usage": 23.5, "disk_utilization": 78.75},
+            "seconds_after_start": 0.25,
+        },
+    ],
+    "EnvAppFc": [
+        {"event": "newBoardTempEvent_1", "value": 265, "seconds_after_start": 0.25},
+        {"event": "newBoardTempEvent_2", "value": 272, "seconds_after_start": 0.25},
+        {"event": "newBoardTempEvent_3", "value": -50, "seconds_after_start": 0.25},
+        {
+            "event": "newBME280Event",
+            "value": {"temperature": 24.125, "humidity": 55.375, "altitude": 1234.567},
+            "seconds_after_start": 0.25,
+        },
+        {
+            "event": "newIMUEvent",
+            "value": {"gyroscope_x": 0.25, "gyroscope_y": -0.5, "gyroscope_z": 0.75, "accel_x": 0.0, "accel_y": -0.25, "accel_z": 9.75},
+            "seconds_after_start": 0.25,
+        },
+    ],
+    "RadioService": [
+        {
+            "event": "RadioStatusEvent",
+            "value": {"rxerrors": 300, "fixed": 512, "rssi": 195, "remrssi": 190, "txbuf": 85, "noise": 30, "remnoise": 32},
+            "seconds_after_start": 0.25,
+        },
+    ],
+    "FcFileLoggerApp": [
+        {"event": "LoggingState", "value": 1, "seconds_after_start": 0.25},
+    ],
+    "FcRadioService": [
+        {
+            "event": "RadioStatusEvent",
+            "value": {"rxerrors": 4660, "fixed": 1281, "rssi": 180, "remrssi": 175, "txbuf": 90, "noise": 40, "remnoise": 42},
+            "seconds_after_start": 0.25,
+        },
+        {"event": "GSEOxidizerTankPressEvent", "value": 1234, "seconds_after_start": 0.25},
+        {"event": "GSERocketMassEvent", "value": -321, "seconds_after_start": 0.25},
+        {"event": "GSEPressureFeedSystemTankPressEvent", "value": 2345, "seconds_after_start": 0.25},
+    ],
+    "ApogeeDetectService": [
+        {"event": "newApogeeDetected", "value": True, "seconds_after_start": 0.25},
+        {"event": "newMainParachuteDetected", "value": False, "seconds_after_start": 0.25},
     ],
 }
 
@@ -318,10 +205,7 @@ class FullE2EStack:
         return self.someip.backend.read_logs(start_offset=start_offset)
 
     def expected_rpc_log(self, sim_service: str, sim_method: str, sim_arg: str) -> str:
-        return (
-            f"{sim_service}.{sim_method}({sim_arg}) called from "
-            f"{self.someip.backend.interface_ip}"
-        )
+        return f"{sim_service}.{sim_method}({sim_arg}) called from {self.someip.backend.interface_ip}"
 
     def assert_exact_sim_rpc(
         self,
@@ -343,9 +227,7 @@ class FullE2EStack:
             timeout=timeout,
             start_offset=start_offset,
         )
-        assert self.someip.sim.is_running, (
-            f"srp-simulations exited unexpectedly while verifying RPC {expected!r}"
-        )
+        assert self.someip.sim.is_running, f"srp-simulations exited unexpectedly while verifying RPC {expected!r}"
         delta = self.read_sim_logs(start_offset=start_offset)
         rpc_calls = _RPC_CALL_LINE_RE.findall(delta)
         assert rpc_calls == [expected], (
@@ -357,14 +239,11 @@ class FullE2EStack:
 
     def assert_no_sim_rpcs(self, *, start_offset: int) -> None:
         """Assert zero SOME/IP RPC calls were received by the simulator after ``start_offset``."""
-        assert self.someip.sim.is_running, (
-            "srp-simulations exited unexpectedly while verifying zero RPCs"
-        )
+        assert self.someip.sim.is_running, "srp-simulations exited unexpectedly while verifying zero RPCs"
         delta = self.read_sim_logs(start_offset=start_offset)
         rpc_calls = _RPC_CALL_LINE_RE.findall(delta)
         assert not rpc_calls, (
-            f"Expected ZERO simulator RPC calls after byte offset {start_offset}, "
-            f"but observed: {rpc_calls}.\nLog slice:\n{delta[-2000:]}"
+            f"Expected ZERO simulator RPC calls after byte offset {start_offset}, but observed: {rpc_calls}.\nLog slice:\n{delta[-2000:]}"
         )
 
     def reset_csv_state(self) -> None:
@@ -373,26 +252,18 @@ class FullE2EStack:
             stop_resp = client.post("/save/stop")
             stop_resp.raise_for_status()
             stop_payload = stop_resp.json()
-            assert stop_payload.get("status") != "error", (
-                f"/save/stop failed during reset_csv_state: {stop_payload}"
-            )
+            assert stop_payload.get("status") != "error", f"/save/stop failed during reset_csv_state: {stop_payload}"
 
             reset_resp = client.post("/save/reset")
             reset_resp.raise_for_status()
             reset_payload = reset_resp.json()
-            assert reset_payload.get("status") != "error", (
-                f"/save/reset failed during reset_csv_state: {reset_payload}"
-            )
+            assert reset_payload.get("status") != "error", f"/save/reset failed during reset_csv_state: {reset_payload}"
 
             status_resp = client.get("/save/status")
             status_resp.raise_for_status()
             status_payload = status_resp.json()
-            assert status_payload.get("collecting") is False, (
-                f"CSV recorder still collecting after reset: {status_payload}"
-            )
-            assert status_payload.get("exists") is False, (
-                f"CSV file still exists after reset: {status_payload}"
-            )
+            assert status_payload.get("collecting") is False, f"CSV recorder still collecting after reset: {status_payload}"
+            assert status_payload.get("exists") is False, f"CSV file still exists after reset: {status_payload}"
 
 
 @dataclass
@@ -426,11 +297,7 @@ class PageErrorTracker:
         self._allowed_console_patterns.append(re.compile(pattern))
 
     def unexpected_console_errors(self) -> list[str]:
-        return [
-            err
-            for err in self.console_errors
-            if not any(pat.search(err) for pat in self._allowed_console_patterns)
-        ]
+        return [err for err in self.console_errors if not any(pat.search(err) for pat in self._allowed_console_patterns)]
 
     def is_dirty(self) -> bool:
         return bool(self.page_errors or self.unexpected_console_errors())
@@ -454,12 +321,8 @@ class PageErrorTracker:
 
     def assert_clean(self) -> None:
         unexpected_console = self.unexpected_console_errors()
-        assert not self.page_errors, (
-            f"Uncaught pageerror(s) detected in Chromium: {self.page_errors}"
-        )
-        assert not unexpected_console, (
-            f"Unexpected browser console error(s) detected in Chromium: {unexpected_console}"
-        )
+        assert not self.page_errors, f"Uncaught pageerror(s) detected in Chromium: {self.page_errors}"
+        assert not unexpected_console, f"Unexpected browser console error(s) detected in Chromium: {unexpected_console}"
 
 
 def _resolve_chromium_launch_kwargs(playwright_instance: Playwright) -> dict[str, Any]:
@@ -472,9 +335,7 @@ def _resolve_chromium_launch_kwargs(playwright_instance: Playwright) -> dict[str
     explicit_exe = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
     if explicit_exe:
         if not os.path.exists(explicit_exe):
-            pytest.fail(
-                f"PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH={explicit_exe!r} does not exist."
-            )
+            pytest.fail(f"PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH={explicit_exe!r} does not exist.")
         kwargs["executable_path"] = explicit_exe
         return kwargs
 
@@ -589,6 +450,16 @@ def service_action_button(
     )
 
 
+def confirm_dialog_button(page: Page, label: str) -> Locator:
+    """A button of the confirm dialog; its name is the bare label (method buttons carry service and method)."""
+    return page.get_by_role("button", name=label, exact=True)
+
+
+def method_input(page: Page, service_name: str, method_name: str) -> Locator:
+    """The input box of a ``text`` control."""
+    return page.get_by_role("textbox", name=f"{service_name} {method_name} input")
+
+
 def expect_event_value(
     page: Page,
     service_name: str,
@@ -597,11 +468,11 @@ def expect_event_value(
     *,
     timeout: int = 20_000,
 ) -> None:
-    """Assert that a specific EventWidget inside ``service_name`` displays ``expected_display``."""
-    exact_label = f"{service_name} {event_name}: {expected_display}"
-    expect(service_card(page, service_name).get_by_text(exact_label, exact=True)).to_be_visible(
-        timeout=timeout
-    )
+    """Assert that an EventWidget shows ``expected_display`` followed by the event's manifest unit, if any."""
+    unit = manifest_helpers.event(service_name, event_name).unit
+    shown = expected_display if unit is None else f"{expected_display} {unit}"
+    exact_label = f"{service_name} {event_name}: {shown}"
+    expect(service_card(page, service_name).get_by_text(exact_label, exact=True)).to_be_visible(timeout=timeout)
 
 
 def expect_method_result(
@@ -614,9 +485,7 @@ def expect_method_result(
 ) -> None:
     """Assert that a MethodWidget result inside ``service_name`` shows ``expected_result``."""
     exact_label = f"{service_name} {method_name} result: {expected_result}"
-    expect(service_card(page, service_name).get_by_text(exact_label, exact=True)).to_be_visible(
-        timeout=timeout
-    )
+    expect(service_card(page, service_name).get_by_text(exact_label, exact=True)).to_be_visible(timeout=timeout)
 
 
 def enter_password_and_submit(page: Page, password: str) -> None:
@@ -657,9 +526,7 @@ def login_as_admin(
         page.goto(f"{base_url}/admin", wait_until="domcontentloaded")
         wait_for_flutter_ready(page)
 
-    expect(
-        page.get_by_role("heading", name="SRP-APP — logowanie admina")
-    ).to_be_visible(timeout=20_000)
+    expect(page.get_by_role("heading", name="SRP-APP — logowanie admina")).to_be_visible(timeout=20_000)
     enter_password_and_submit(page, password)
     expect(page.get_by_role("heading", name="SRP-APP (Admin)")).to_be_visible(timeout=15_000)
 
@@ -670,10 +537,7 @@ def assert_web_build_fresh() -> None:
         return
     main_js = WEB_BUILD_DIR / "main.dart.js"
     if not main_js.is_file():
-        pytest.fail(
-            f"Compiled Flutter Web entrypoint missing at {main_js}. "
-            "Run `make build-web-e2e` before executing tests/e2e_web."
-        )
+        pytest.fail(f"Compiled Flutter Web entrypoint missing at {main_js}. Run `make build-web-e2e` before executing tests/e2e_web.")
     bundle_mtime = main_js.stat().st_mtime
     desktop_dir = REPO_ROOT / "desktop"
     watch_paths: list[Path] = []
@@ -706,12 +570,8 @@ def e2e_stack(
     before other test packages run in a combined ``pytest tests/`` invocation.
     """
     if not WEB_INDEX_HTML.is_file():
-        pytest.fail(
-            f"Flutter Web bundle not found at {WEB_INDEX_HTML}. "
-            "Run `make build-web-e2e` before executing tests/e2e_web."
-        )
+        pytest.fail(f"Flutter Web bundle not found at {WEB_INDEX_HTML}. Run `make build-web-e2e` before executing tests/e2e_web.")
     assert_web_build_fresh()
-    assert_ui_services_parity()
 
     work_dir = tmp_path_factory.mktemp("e2e_web_stack")
     with start_live_someip_stack(
@@ -794,28 +654,20 @@ def browser_context(
         if tracing_started:
             rep_call = getattr(request.node, "rep_call", None)
             call_failed = bool(rep_call is not None and rep_call.failed)
-            call_was_xfail = bool(
-                rep_call is not None and getattr(rep_call, "wasxfail", False)
-            )
+            call_was_xfail = bool(rep_call is not None and getattr(rep_call, "wasxfail", False))
             errors_dirty = (not call_was_xfail) and page_errors.is_dirty()
             try:
                 if call_failed or errors_dirty:
-                    artifact_dir = TEST_RESULTS_DIR / _sanitize_artifact_name(
-                        request.node.nodeid
-                    )
+                    artifact_dir = TEST_RESULTS_DIR / _sanitize_artifact_name(request.node.nodeid)
                     artifact_dir.mkdir(parents=True, exist_ok=True)
                     context.tracing.stop(path=str(artifact_dir / "trace.zip"))
                 else:
                     context.tracing.stop()
             except Exception as exc:
                 if call_failed or errors_dirty:
-                    artifact_dir = TEST_RESULTS_DIR / _sanitize_artifact_name(
-                        request.node.nodeid
-                    )
+                    artifact_dir = TEST_RESULTS_DIR / _sanitize_artifact_name(request.node.nodeid)
                     artifact_dir.mkdir(parents=True, exist_ok=True)
-                    (artifact_dir / "trace_error.txt").write_text(
-                        str(exc), encoding="utf-8"
-                    )
+                    (artifact_dir / "trace_error.txt").write_text(str(exc), encoding="utf-8")
         context.close()
 
 

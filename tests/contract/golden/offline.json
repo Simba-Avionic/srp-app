@@ -1,0 +1,18 @@
+{
+  "call": {
+    "path": "/engineservice/setmode",
+    "request": {
+      "setmode": 1
+    },
+    "response": {
+      "error": "EngineService (0x0206): ECU not found within 2.5s, command not sent",
+      "sent": false
+    },
+    "simulator_log": [],
+    "status": 503
+  },
+  "failed_within_5s": true,
+  "running_services": [
+    "EnvApp"
+  ]
+}

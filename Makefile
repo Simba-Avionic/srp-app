@@ -8,7 +8,12 @@ ifeq ($(filter run-proxy run-web run-desktop,$(MAKECMDGOALS)),)
 endif
 
 .PHONY: clean update-deps run-all run-all-desktop run-proxy run-desktop run-web \
+	generate generate-check lint type-check check \
 	test-unit test-integration test-flutter build-web-e2e test-e2e-web test-all
+
+# Code that the type checker covers; the linters also cover the unit tests. Legacy tests are left out on purpose.
+CHECKED_PACKAGES = codegen api proxy
+LINTED_PATHS = $(CHECKED_PACKAGES) tests/unit tests/manifest_helpers.py
 
 clean:
 	rm -rf desktop/build/*
@@ -48,7 +53,24 @@ run-desktop:
 	chmod +x desktop/build/linux/x64/release/bundle/desktop
 	./desktop/build/linux/x64/release/bundle/desktop
 
+# --- Code generation (see docs/codegen.md) ---
+
+generate:
+	$(PYTHON) -m codegen
+
+generate-check:
+	$(PYTHON) -m codegen --check
+
 # --- Test & verification targets ---
+
+lint:
+	$(PYTHON) -m ruff check $(LINTED_PATHS)
+	$(PYTHON) -m ruff format --check $(LINTED_PATHS)
+
+type-check:
+	$(PYTHON) -m mypy $(CHECKED_PACKAGES)
+
+check: generate-check lint type-check test-unit
 
 test-unit:
 	$(PYTHON) -m pytest tests/unit

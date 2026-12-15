@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:desktop/data/system_model.dart';
 import 'package:desktop/widgets/event_widget.dart';
 
 import '../helpers/fake_event_service.dart';
+import '../helpers/model_fixtures.dart';
 import '../helpers/test_reset.dart';
 
 void main() {
@@ -14,353 +16,256 @@ void main() {
     resetAllAppTestState();
   });
 
-  Widget wrap(Widget child) {
+  Widget eventWidget(EventDef event, FakeEventService service) {
     return MaterialApp(
-      home: Scaffold(body: child),
+      home: Scaffold(
+        body: EventWidget(
+          serviceName: 'TankService',
+          serviceSlug: 'tankservice',
+          event: event,
+          eventService: service,
+        ),
+      ),
     );
+  }
+
+  String? shownValue(WidgetTester tester, String eventName) {
+    return tester
+        .widget<Text>(find.byKey(Key('event-value-TankService-$eventName')))
+        .data;
   }
 
   group('EventWidget', () {
     testWidgets(
-      'connects to lowercased namespace & event, updates formatted value, and exposes keys & semantics',
+      'connects to the service and event slugs, shows the formatted value, and exposes keys and semantics',
       (tester) async {
         final fakeService = FakeEventService();
 
-        await tester.pumpWidget(wrap(
-          EventWidget(
-            serviceName: 'EnvApp',
-            namespace: 'envapp',
-            eventName: 'newTempEvent_1',
-            eventId: 32769,
-            eventService: fakeService,
-          ),
-        ));
+        await tester.pumpWidget(eventWidget(makeEvent(name: 'levelEvent'), fakeService));
 
-        expect(fakeService.initializedNamespace, 'envapp');
-        expect(fakeService.initializedEvent, 'newtempevent_1');
+        expect(fakeService.initializedNamespace, 'tankservice');
+        expect(fakeService.initializedEvent, 'levelevent');
         expect(fakeService.connected, isTrue);
+        expect(find.byKey(const Key('event-TankService-levelEvent')), findsOneWidget);
+        expect(shownValue(tester, 'levelEvent'), '-');
 
-        expect(
-            find.byKey(const Key('event-EnvApp-newTempEvent_1')), findsOneWidget);
-        expect(
-          find.byKey(const Key('event-value-EnvApp-newTempEvent_1')),
-          findsOneWidget,
-        );
-        expect(find.text('-'), findsOneWidget);
-
-        fakeService.emitEvent('23.456');
+        fakeService.emitEvent(23.456);
         await tester.pump();
 
-        expect(find.text('23.46'), findsOneWidget);
-        expect(
-          find.bySemanticsLabel('EnvApp newTempEvent_1: 23.46'),
-          findsOneWidget,
-        );
+        expect(shownValue(tester, 'levelEvent'), '23.46');
+        expect(find.bySemanticsLabel('TankService levelEvent: 23.46'), findsOneWidget);
       },
     );
 
-    testWidgets(
-      'uses EventWidget.serviceFactory when eventService is omitted and falls back to namespace when serviceName is null',
-      (tester) async {
-        final created = <FakeEventService>[];
-        EventWidget.serviceFactory = () {
-          final svc = FakeEventService();
-          created.add(svc);
-          return svc;
-        };
+    testWidgets('uses EventWidget.serviceFactory when no eventService is given', (tester) async {
+      final created = <FakeEventService>[];
+      EventWidget.serviceFactory = () {
+        final svc = FakeEventService();
+        created.add(svc);
+        return svc;
+      };
 
-        await tester.pumpWidget(wrap(
-          const EventWidget(
-            namespace: 'engineservice',
-            eventName: 'CurrentMode',
-            eventId: 32769,
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: EventWidget(
+            serviceName: 'TankService',
+            serviceSlug: 'tankservice',
+            event: makeEvent(name: 'modeEvent'),
           ),
-        ));
-
-        expect(created.length, 1);
-        expect(created.single.initializedNamespace, 'engineservice');
-        expect(created.single.initializedEvent, 'currentmode');
-        expect(
-          find.byKey(const Key('event-engineservice-CurrentMode')),
-          findsOneWidget,
-        );
-
-        created.single.emitEvent('64');
-        await tester.pump();
-        expect(
-          find.bySemanticsLabel('engineservice CurrentMode: 64'),
-          findsOneWidget,
-        );
-      },
-    );
-
-    testWidgets(
-        'applies MovingAverage(40) smoothing to ALL 6 *PressEvent* channels (EnvApp & SecEnvApp)',
-        (tester) async {
-      const pressureChannels = [
-        ('EnvApp', 'envapp', 'newOxidizerPressEvent', 32772),
-        ('EnvApp', 'envapp', 'newPressureFeedPressEvent', 32773),
-        ('EnvApp', 'envapp', 'newChamberPressEvent1', 32774),
-        ('SecEnvApp', 'secenvapp', 'newEthanolPressEvent', 32772),
-        ('SecEnvApp', 'secenvapp', 'newChamberPressEvent2', 32773),
-        ('SecEnvApp', 'secenvapp', 'newChamberPressEvent3', 32774),
-      ];
-
-      for (final (serviceName, namespace, eventName, eventId)
-          in pressureChannels) {
-        final fakeService = FakeEventService();
-
-        await tester.pumpWidget(wrap(
-          EventWidget(
-            key: ValueKey('$serviceName-$eventName'),
-            serviceName: serviceName,
-            namespace: namespace,
-            eventName: eventName,
-            eventId: eventId,
-            eventService: fakeService,
-          ),
-        ));
-
-        final valueFinder = find.byKey(Key('event-value-$serviceName-$eventName'));
-
-        // First sample: 0.0 -> avg = 0
-        fakeService.emitEvent('0');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '0');
-
-        // Second sample: 100.0 -> avg of [0, 100] = 50
-        fakeService.emitEvent('100');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '50');
-
-        // Push 38 more zeros (window now has 39 zeros and one 100 -> mean = 2.50)
-        for (int i = 0; i < 38; i++) {
-          fakeService.emitEvent('0');
-        }
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '2.50');
-
-        // Push 2 more zeros: first 0 evicted, then 100 evicted -> mean = 0
-        fakeService.emitEvent('0');
-        fakeService.emitEvent('0');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '0');
-      }
-    });
-
-    testWidgets(
-      'non-numeric, NaN, and Infinity pressure payloads do NOT poison MovingAverage(40)',
-      (tester) async {
-        final fakeService = FakeEventService();
-
-        await tester.pumpWidget(wrap(
-          EventWidget(
-            serviceName: 'EnvApp',
-            namespace: 'envapp',
-            eventName: 'newOxidizerPressEvent',
-            eventId: 32772,
-            eventService: fakeService,
-          ),
-        ));
-
-        final valueFinder =
-            find.byKey(const Key('event-value-EnvApp-newOxidizerPressEvent'));
-
-        fakeService.emitEvent('40');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '40');
-
-        // Corrupted / non-finite readings must NOT enter MovingAverage(40)
-        fakeService.emitEvent('NaN');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '-');
-
-        fakeService.emitEvent('Infinity');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '-');
-
-        fakeService.emitEvent('-');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '-');
-
-        // Next valid reading averages cleanly with [40, 60] = 50 (unpoisoned!)
-        fakeService.emitEvent('60');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '50');
-      },
-    );
-
-    testWidgets(
-      'does NOT apply moving average lag to non-pressure events (newTempEvent_1, CurrentMode)',
-      (tester) async {
-        final tempService = FakeEventService();
-        final modeService = FakeEventService();
-
-        await tester.pumpWidget(wrap(
-          Column(
-            children: [
-              EventWidget(
-                serviceName: 'EnvApp',
-                namespace: 'envapp',
-                eventName: 'newTempEvent_1',
-                eventId: 32769,
-                eventService: tempService,
-              ),
-              EventWidget(
-                serviceName: 'EngineService',
-                namespace: 'engineservice',
-                eventName: 'CurrentMode',
-                eventId: 32769,
-                eventService: modeService,
-              ),
-            ],
-          ),
-        ));
-
-        tempService.emitEvent('10');
-        await tester.pump();
-        expect(find.text('10'), findsOneWidget);
-
-        // Immediate jump without smoothing lag
-        tempService.emitEvent('100');
-        await tester.pump();
-        expect(find.text('100'), findsOneWidget);
-
-        modeService.emitEvent('1');
-        await tester.pump();
-        expect(find.text('1'), findsOneWidget);
-
-        modeService.emitEvent('64');
-        await tester.pump();
-        expect(find.text('64'), findsOneWidget);
-      },
-    );
-
-    testWidgets(
-        'calls eventService.dispose() on unmount and truly exercises !mounted guard on late post-dispose callback',
-        (tester) async {
-      final fakeService = FakeEventService();
-
-      await tester.pumpWidget(wrap(
-        EventWidget(
-          serviceName: 'EnvApp',
-          namespace: 'envapp',
-          eventName: 'newOxidizerPressEvent',
-          eventId: 32772,
-          eventService: fakeService,
         ),
       ));
 
-      expect(fakeService.disposed, isFalse);
-      expect(fakeService.lastRegisteredCallback, isNotNull);
+      expect(created.single.initializedEvent, 'modeevent');
+    });
 
-      // Unmount EventWidget
+    testWidgets('shows raw values when the model sets no smoothing', (tester) async {
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(makeEvent(), fakeService));
+      final shown = <String?>[];
+
+      for (final value in [10, 100, 64]) {
+        fakeService.emitEvent(value);
+        await tester.pump();
+        shown.add(shownValue(tester, 'levelEvent'));
+      }
+
+      expect(shown, ['10', '100', '64']);
+    });
+
+    testWidgets('averages over the smoothing window from the model', (tester) async {
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(makeEvent(smoothing: 3), fakeService));
+      final shown = <String?>[];
+
+      for (final value in [0, 30, 60, 90]) {
+        fakeService.emitEvent(value);
+        await tester.pump();
+        shown.add(shownValue(tester, 'levelEvent'));
+      }
+
+      // The fourth sample pushes the first one out of the 3-sample window.
+      expect(shown, ['0', '15', '30', '60']);
+    });
+
+    testWidgets('should reset the moving average when non-numeric or non-finite samples arrive', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(makeEvent(smoothing: 40), fakeService));
+      final shown = <String?>[];
+      const expected = ['40', '-', '-', '-', '60'];
+
+      // when
+      for (final value in [40, double.nan, double.infinity, null, 60]) {
+        fakeService.emitEvent(value);
+        await tester.pump();
+        shown.add(shownValue(tester, 'levelEvent'));
+      }
+
+      // then
+      expect(shown, expected);
+    });
+
+    testWidgets('appends the unit after the value, not before the first value', (tester) async {
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(makeEvent(unit: 'bar', smoothing: 2), fakeService));
+
+      expect(shownValue(tester, 'levelEvent'), '-');
+
+      fakeService.emitEvent(1.5);
+      await tester.pump();
+      fakeService.emitEvent(2.0);
+      await tester.pump();
+
+      expect(shownValue(tester, 'levelEvent'), '1.75 bar');
+      expect(find.bySemanticsLabel('TankService levelEvent: 1.75 bar'), findsOneWidget);
+    });
+
+    testWidgets('should show struct fields raw in definition order when a struct event arrives', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(
+        makeEvent(name: 'fixEvent', fields: ['latitude', 'longitude', 'altitude', 'satellites']),
+        fakeService,
+      ));
+      const expected = 'latitude: 52.2296756, longitude: 21.0122287, altitude: -, satellites: 7';
+
+      // when
+      fakeService.emitEvent([52.2296756, 21.0122287, null, 7]);
+      await tester.pump();
+
+      // then
+      expect(shownValue(tester, 'fixEvent'), expected);
+    });
+
+    testWidgets('should show the value as received when a struct event has the wrong number of fields', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(
+        makeEvent(name: 'fixEvent', fields: ['latitude', 'longitude', 'satellites']),
+        fakeService,
+      ));
+      const expected = '[1, 2]';
+
+      // when
+      fakeService.emitEvent([1, 2]);
+      await tester.pump();
+
+      // then
+      expect(shownValue(tester, 'fixEvent'), expected);
+    });
+
+    testWidgets('should average only samples after the outage when the connection drops and returns', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(makeEvent(smoothing: 3), fakeService));
+      fakeService.emitConnectionState(true);
+      fakeService.emitEvent(100);
+      await tester.pump();
+      const expected = '10';
+
+      // when
+      fakeService.emitConnectionState(false);
+      fakeService.emitConnectionState(true);
+      fakeService.emitEvent(10);
+      await tester.pump();
+
+      // then
+      expect(shownValue(tester, 'levelEvent'), expected);
+    });
+
+    testWidgets('disposes its event service on unmount and ignores late callbacks', (tester) async {
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(makeEvent(smoothing: 40), fakeService));
+
       await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
-
-      expect(fakeService.disposed, isTrue);
       expect(fakeService.disposeCount, 1);
 
-      // ACTUALLY invoke the captured callbacks registered by EventWidget AFTER unmount
-      // to genuinely exercise EventWidget's `if (!mounted) return;` guards!
-      expect(
-        () => fakeService.emitLateEventAfterDispose('999'),
-        returnsNormally,
-      );
-      expect(
-        () => fakeService.emitLateConnectionStateAfterDispose(false),
-        returnsNormally,
-      );
+      fakeService.emitLateEventAfterDispose(999);
+      fakeService.emitLateConnectionStateAfterDispose(false);
       await tester.pump();
       expect(tester.takeException(), isNull);
     });
 
     testWidgets(
-      'flags stale telemetry with offline visual state on disconnect and clears it on reconnect',
+      'flags stale telemetry as offline on disconnect and clears it on reconnect',
       (tester) async {
         final fakeService = FakeEventService();
+        await tester.pumpWidget(eventWidget(makeEvent(), fakeService));
 
-        await tester.pumpWidget(wrap(
-          EventWidget(
-            serviceName: 'EnvApp',
-            namespace: 'envapp',
-            eventName: 'newTempEvent_1',
-            eventId: 32769,
-            eventService: fakeService,
-          ),
-        ));
+        final valueFinder = find.byKey(const Key('event-value-TankService-levelEvent'));
+        final offlineFinder = find.byKey(const Key('event-offline-TankService-levelEvent'));
 
-        final valueFinder =
-            find.byKey(const Key('event-value-EnvApp-newTempEvent_1'));
-        final offlineFinder =
-            find.byKey(const Key('event-offline-EnvApp-newTempEvent_1'));
-
-        // Initially not flagged offline before any disconnect occurs
         expect(offlineFinder, findsNothing);
-        expect(find.byIcon(Icons.cloud_off), findsNothing);
 
-        // Connected and receiving live telemetry
         fakeService.emitConnectionState(true);
-        fakeService.emitEvent('23.456');
+        fakeService.emitEvent(23.456);
         await tester.pump();
-
-        expect(tester.widget<Text>(valueFinder).data, '23.46');
-        expect(tester.widget<Text>(valueFinder).style?.color, Colors.black54);
-        expect(
-          tester.widget<Text>(valueFinder).style?.fontStyle,
-          FontStyle.normal,
-        );
         expect(offlineFinder, findsNothing);
-        expect(
-          find.bySemanticsLabel('EnvApp newTempEvent_1: 23.46'),
-          findsOneWidget,
-        );
+        expect(tester.widget<Text>(valueFinder).style?.color, Colors.black54);
 
-        // Socket disconnects -> offline indicator shown & value styled as stale
         fakeService.emitConnectionState(false);
         await tester.pump();
-
         expect(offlineFinder, findsOneWidget);
-        expect(find.byIcon(Icons.cloud_off), findsOneWidget);
         expect(find.byTooltip('Offline'), findsOneWidget);
         expect(tester.widget<Text>(valueFinder).data, '23.46');
+        expect(tester.widget<Text>(valueFinder).style?.color, Colors.red.shade700);
+        expect(tester.widget<Text>(valueFinder).style?.fontStyle, FontStyle.italic);
         expect(
-          tester.widget<Text>(valueFinder).style?.color,
-          Colors.red.shade700,
-        );
-        expect(
-          tester.widget<Text>(valueFinder).style?.fontStyle,
-          FontStyle.italic,
-        );
-        expect(
-          find.bySemanticsLabel('EnvApp newTempEvent_1: 23.46 (offline)'),
+          find.bySemanticsLabel('TankService levelEvent: 23.46 (offline)'),
           findsOneWidget,
         );
 
-        // Socket reconnects -> offline indicator cleared & normal semantics restored
         fakeService.emitConnectionState(true);
         await tester.pump();
-
         expect(offlineFinder, findsNothing);
-        expect(find.byIcon(Icons.cloud_off), findsNothing);
-        expect(tester.widget<Text>(valueFinder).style?.color, Colors.black54);
-        expect(
-          tester.widget<Text>(valueFinder).style?.fontStyle,
-          FontStyle.normal,
-        );
-        expect(
-          find.bySemanticsLabel('EnvApp newTempEvent_1: 23.46'),
-          findsOneWidget,
-        );
-
-        // Fresh value updates normally after reconnect
-        fakeService.emitEvent('25.5');
-        await tester.pump();
-        expect(tester.widget<Text>(valueFinder).data, '25.50');
-        expect(
-          find.bySemanticsLabel('EnvApp newTempEvent_1: 25.50'),
-          findsOneWidget,
-        );
+        expect(tester.widget<Text>(valueFinder).style?.fontStyle, FontStyle.normal);
+        expect(find.bySemanticsLabel('TankService levelEvent: 23.46'), findsOneWidget);
       },
     );
+
+    testWidgets('should show a long struct in full when it arrives', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(
+        makeEvent(
+          name: 'radioEvent',
+          fields: ['frequency', 'bandwidth', 'spreadingFactor', 'codingRate', 'txPower', 'rssi', 'snr'],
+        ),
+        fakeService,
+      ));
+      const expected = (
+        'frequency: 4660, bandwidth: 1281, spreadingFactor: 180, codingRate: 175, txPower: 90, rssi: 40, snr: 42',
+        null,
+        null,
+      );
+
+      // when
+      fakeService.emitEvent([4660, 1281, 180, 175, 90, 40, 42]);
+      await tester.pump();
+
+      // then
+      final text = tester.widget<Text>(find.byKey(const Key('event-value-TankService-radioEvent')));
+      expect((text.data, text.maxLines, text.overflow), expected);
+    });
   });
 }

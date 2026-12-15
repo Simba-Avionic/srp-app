@@ -18,7 +18,7 @@ void main() {
 
   group('MethodService.sendRequest', () {
     test(
-        'sends lowercased URL, JSON content-type, and method payload for non-void methods',
+        'sends to the slug URL with JSON content-type and the method payload',
         () async {
       late http.Request captured;
       final client = MockClient((request) async {
@@ -27,9 +27,8 @@ void main() {
       });
 
       final res = await MethodService.sendRequest(
-        namespace: 'ServoService',
-        methodName: 'SetOxidizerMainValve',
-        inType: 'uint8',
+        serviceSlug: 'servoservice',
+        methodSlug: 'setoxidizermainvalve',
         input: '1',
         client: client,
       );
@@ -47,7 +46,7 @@ void main() {
       expect(res, {'result': 1});
     });
 
-    test('sends empty JSON object {} for void methods', () async {
+    test('sends empty JSON object {} when there is no input', () async {
       late http.Request captured;
       final client = MockClient((request) async {
         captured = request;
@@ -55,10 +54,8 @@ void main() {
       });
 
       final res = await MethodService.sendRequest(
-        namespace: 'PrimerService',
-        methodName: 'StartPrime',
-        inType: 'void',
-        input: 'ignored-input',
+        serviceSlug: 'primerservice',
+        methodSlug: 'startprime',
         client: client,
       );
 
@@ -70,30 +67,27 @@ void main() {
       expect(res, {'result': 'OK'});
     });
 
-    test('sends null/empty input cleanly for non-void methods', () async {
-      final bodies = <Map<String, dynamic>>[];
+    test('should send the empty text when the input is an empty string', () async {
+      // given
+      final bodies = <Object?>[];
       final client = MockClient((request) async {
-        bodies.add(json.decode(request.body) as Map<String, dynamic>);
+        bodies.add(json.decode(request.body));
         return http.Response(json.encode({'result': true}), 200);
       });
+      final expected = [
+        {'setgain': ''},
+      ];
 
+      // when
       await MethodService.sendRequest(
-        namespace: 'CustomService',
-        methodName: 'SetGain',
-        inType: 'uint16',
-        input: null,
-        client: client,
-      );
-      await MethodService.sendRequest(
-        namespace: 'CustomService',
-        methodName: 'SetGain',
-        inType: 'uint16',
+        serviceSlug: 'customservice',
+        methodSlug: 'setgain',
         input: '',
         client: client,
       );
 
-      expect(bodies[0], {'setgain': null});
-      expect(bodies[1], {'setgain': ''});
+      // then
+      expect(bodies, expected);
     });
 
     test('uses static MethodService.httpClient when client param is omitted',
@@ -105,9 +99,8 @@ void main() {
       });
 
       final res = await MethodService.sendRequest(
-        namespace: 'EngineService',
-        methodName: 'SetMode',
-        inType: 'uint8',
+        serviceSlug: 'engineservice',
+        methodSlug: 'setmode',
         input: '64',
       );
       expect(res, {'result': 64});
@@ -122,9 +115,8 @@ void main() {
 
         await expectLater(
           () => MethodService.sendRequest(
-            namespace: 'EngineService',
-            methodName: 'SetMode',
-            inType: 'uint8',
+            serviceSlug: 'engineservice',
+            methodSlug: 'setmode',
             input: '2',
             client: client,
           ),
@@ -149,9 +141,8 @@ void main() {
       });
       await expectLater(
         () => MethodService.sendRequest(
-          namespace: 'EngineService',
-          methodName: 'SetMode',
-          inType: 'uint8',
+          serviceSlug: 'engineservice',
+          methodSlug: 'setmode',
           input: '1',
           client: malformedClient,
         ),
@@ -169,9 +160,8 @@ void main() {
       });
       await expectLater(
         () => MethodService.sendRequest(
-          namespace: 'EngineService',
-          methodName: 'SetMode',
-          inType: 'uint8',
+          serviceSlug: 'engineservice',
+          methodSlug: 'setmode',
           input: '1',
           client: arrayClient,
         ),
@@ -192,9 +182,8 @@ void main() {
 
       await expectLater(
         () => MethodService.sendRequest(
-          namespace: 'FileLoggerApp',
-          methodName: 'Start',
-          inType: 'void',
+          serviceSlug: 'fileloggerapp',
+          methodSlug: 'start',
           client: client,
         ),
         throwsA(
@@ -208,7 +197,7 @@ void main() {
     });
 
     test(
-        'defaultTimeout is null so UI does not prematurely abort while backend find_service() is unbounded',
+        'defaultTimeout is null so UI defers timeout classification to the backend',
         () {
       expect(MethodService.defaultTimeout, isNull);
     });
@@ -219,9 +208,8 @@ void main() {
 
       await expectLater(
         () => MethodService.sendRequest(
-          namespace: 'EngineService',
-          methodName: 'SetMode',
-          inType: 'uint8',
+          serviceSlug: 'engineservice',
+          methodSlug: 'setmode',
           input: '64',
           client: client,
           timeout: const Duration(milliseconds: 25),
@@ -233,6 +221,51 @@ void main() {
             contains('TimeoutException'),
           ),
         ),
+      );
+    });
+  });
+
+  group('MethodRequestException parsing', () {
+    Future<MethodRequestException> captureError(http.Response response) async {
+      final client = MockClient((request) async => response);
+      try {
+        await MethodService.sendRequest(
+          serviceSlug: 'engineservice',
+          methodSlug: 'setmode',
+          input: '2',
+          client: client,
+        );
+      } on MethodRequestException catch (e) {
+        return e;
+      }
+      fail('Expected MethodRequestException for HTTP ${response.statusCode}');
+    }
+
+    test('should mark clientNotStarted when backend returns 503 with reason client_not_started', () async {
+      // given
+      final response = http.Response(
+        json.encode({
+          'error': 'EngineService: SOME/IP client did not start on 192.168.10.100:10323: Address already in use',
+          'sent': false,
+          'reason': 'client_not_started',
+        }),
+        503,
+      );
+      const expected = (
+        503,
+        true,
+        true,
+        'client_not_started',
+        'EngineService: SOME/IP client did not start on 192.168.10.100:10323: Address already in use',
+      );
+
+      // when
+      final err = await captureError(response);
+
+      // then
+      expect(
+        (err.statusCode, err.notSent, err.clientNotStarted, err.reason, err.error),
+        expected,
       );
     });
   });

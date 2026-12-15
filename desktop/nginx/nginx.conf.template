@@ -24,18 +24,6 @@ server {
         try_files $uri =404;
     }
 
-    location ~ ^/(engineservice|envapp|secenvapp|sysstatservice|fileloggerapp|primerservice|servoservice|secservoservice|fcradioservice|radioservice|envappfc|fcsysstatservice|fcfileloggerapp|gpsservice|mainservice|recoveryservice|apogeedetectservice|save)(/.*)?$ {
-        proxy_pass http://proxy_backend;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 60s;
-    }
-
     location /socket.io/ {
         proxy_pass http://proxy_backend;
         proxy_http_version 1.1;
@@ -48,7 +36,29 @@ server {
         proxy_read_timeout 86400;
     }
 
+    # The routes built from the system definition are all POST, so a page load or reload on any app path
+    # (/admin, /admin/, a typo) gets the app, and only other methods go to the backend. 418 is only a hand-off.
     location / {
+        error_page 418 = @backend;
+        if ($request_method !~ ^(GET|HEAD)$) {
+            return 418;
+        }
         try_files $uri $uri/ /index.html;
+    }
+
+    # The CSV recorder's fixed routes, which include GETs.
+    location /save/ {
+        error_page 418 = @backend;
+        return 418;
+    }
+
+    location @backend {
+        proxy_pass http://proxy_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
     }
 }

@@ -1,0 +1,117 @@
+{
+  "data": {
+    "column_count": 46,
+    "data_rows_match_header_width": true,
+    "header": [
+      "timestamp",
+      "envapp_newtempevent_1",
+      "envapp_newtempevent_2",
+      "envapp_newtempevent_3",
+      "envapp_newoxidizerpressevent",
+      "envapp_newpressurefeedpressevent",
+      "envapp_newchamberpressevent1",
+      "envapp_newboardtempevent1",
+      "envapp_newboardtempevent2",
+      "envapp_newboardtempevent3",
+      "servoservice_newoxidizermainvalveevent",
+      "servoservice_newoxidizerventvalveevent",
+      "servoservice_newoxidizerdumpvalveevent",
+      "servoservice_newpressurefeedmainvalveevent",
+      "servoservice_newpressurefeedventvalveevent",
+      "primerservice_primestatusevent",
+      "fileloggerapp_loggingstate",
+      "engineservice_currentmode",
+      "gpsservice_gpsstatusevent",
+      "gpsservice_gpsrmcstatusevent",
+      "gpsservice_gpsvtgstatusevent",
+      "recoveryservice_newparachutestatusevent",
+      "mainservice_currentmodestatusevent",
+      "sysstatservice_newsystemusage",
+      "fcsysstatservice_newsystemusage",
+      "secservoservice_newethanolmainvalveevent",
+      "secservoservice_newethanolventvalveevent",
+      "secenvapp_newethanolpressevent",
+      "secenvapp_newchamberpressevent2",
+      "secenvapp_newchamberpressevent3",
+      "secenvapp_newboardtempevent1",
+      "secenvapp_newboardtempevent2",
+      "secenvapp_newboardtempevent3",
+      "envappfc_newboardtempevent_1",
+      "envappfc_newboardtempevent_2",
+      "envappfc_newboardtempevent_3",
+      "envappfc_newbme280event",
+      "envappfc_newimuevent",
+      "radioservice_radiostatusevent",
+      "fcfileloggerapp_loggingstate",
+      "fcradioservice_radiostatusevent",
+      "fcradioservice_gseoxidizertankpressevent",
+      "fcradioservice_gserocketmassevent",
+      "fcradioservice_gsepressurefeedsystemtankpressevent",
+      "apogeedetectservice_newapogeedetected",
+      "apogeedetectservice_newmainparachutedetected"
+    ],
+    "response_keys": [
+      "rows"
+    ],
+    "status": 200
+  },
+  "download": {
+    "content_disposition": "attachment; filename=\"data.csv\"",
+    "content_type": "text/csv; charset=utf-8",
+    "header_line": "timestamp,envapp_newtempevent_1,envapp_newtempevent_2,envapp_newtempevent_3,envapp_newoxidizerpressevent,envapp_newpressurefeedpressevent,envapp_newchamberpressevent1,envapp_newboardtempevent1,envapp_newboardtempevent2,envapp_newboardtempevent3,servoservice_newoxidizermainvalveevent,servoservice_newoxidizerventvalveevent,servoservice_newoxidizerdumpvalveevent,servoservice_newpressurefeedmainvalveevent,servoservice_newpressurefeedventvalveevent,primerservice_primestatusevent,fileloggerapp_loggingstate,engineservice_currentmode,gpsservice_gpsstatusevent,gpsservice_gpsrmcstatusevent,gpsservice_gpsvtgstatusevent,recoveryservice_newparachutestatusevent,mainservice_currentmodestatusevent,sysstatservice_newsystemusage,fcsysstatservice_newsystemusage,secservoservice_newethanolmainvalveevent,secservoservice_newethanolventvalveevent,secenvapp_newethanolpressevent,secenvapp_newchamberpressevent2,secenvapp_newchamberpressevent3,secenvapp_newboardtempevent1,secenvapp_newboardtempevent2,secenvapp_newboardtempevent3,envappfc_newboardtempevent_1,envappfc_newboardtempevent_2,envappfc_newboardtempevent_3,envappfc_newbme280event,envappfc_newimuevent,radioservice_radiostatusevent,fcfileloggerapp_loggingstate,fcradioservice_radiostatusevent,fcradioservice_gseoxidizertankpressevent,fcradioservice_gserocketmassevent,fcradioservice_gsepressurefeedsystemtankpressevent,apogeedetectservice_newapogeedetected,apogeedetectservice_newmainparachutedetected",
+    "status": 200
+  },
+  "start": {
+    "response": {
+      "file": "<WORK_DIR>/backend_csv/data.csv",
+      "status": "Started collecting data"
+    },
+    "status": 200
+  },
+  "start_while_collecting": {
+    "response": {
+      "file": "<WORK_DIR>/backend_csv/data.csv",
+      "status": "Already collecting data"
+    },
+    "status": 200
+  },
+  "status_after_stop": {
+    "response": {
+      "collecting": false,
+      "exists": true,
+      "file": "<WORK_DIR>/backend_csv/data.csv",
+      "row_count": "<positive int>",
+      "size_bytes": "<positive int>",
+      "task_running": false
+    },
+    "status": 200
+  },
+  "status_before_start": {
+    "response": {
+      "collecting": false,
+      "exists": false,
+      "file": "<WORK_DIR>/backend_csv/data.csv",
+      "row_count": 0,
+      "size_bytes": 0,
+      "task_running": false
+    },
+    "status": 200
+  },
+  "status_while_collecting": {
+    "response": {
+      "collecting": true,
+      "exists": true,
+      "file": "<WORK_DIR>/backend_csv/data.csv",
+      "row_count": "<positive int>",
+      "size_bytes": "<positive int>",
+      "task_running": true
+    },
+    "status": 200
+  },
+  "stop": {
+    "response": {
+      "status": "Stopped collecting data"
+    },
+    "status": 200
+  }
+}

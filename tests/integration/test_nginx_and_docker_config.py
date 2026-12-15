@@ -19,7 +19,7 @@ from typing import NoReturn
 
 import pytest
 
-from tests.harness.web_proxy import parse_nginx_api_regex
+from tests import manifest_helpers
 
 pytestmark = [pytest.mark.integration, pytest.mark.nginx]
 
@@ -27,27 +27,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 NGINX_TEMPLATE_PATH = REPO_ROOT / "desktop" / "nginx" / "nginx.conf.template"
 ENTRYPOINT_PATH = REPO_ROOT / "desktop" / "docker-entrypoint.sh"
 REPO_LOGS_DIR = REPO_ROOT / "logs"
-
-ALL_17_SERVICE_PREFIXES: tuple[str, ...] = (
-    "/engineservice",
-    "/envapp",
-    "/secenvapp",
-    "/sysstatservice",
-    "/fileloggerapp",
-    "/primerservice",
-    "/servoservice",
-    "/secservoservice",
-    "/fcradioservice",
-    "/radioservice",
-    "/envappfc",
-    "/fcsysstatservice",
-    "/fcfileloggerapp",
-    "/gpsservice",
-    "/mainservice",
-    "/recoveryservice",
-    "/apogeedetectservice",
-)
-
 
 def _skip_or_fail_in_ci(reason: str) -> NoReturn:
     """In CI (CI=true), fail explicitly instead of silently skipping validation."""
@@ -166,13 +145,10 @@ def _run_isolated_entrypoint(
     return config_json_path, rendered_conf_path, proc
 
 
-def test_nginx_template_regex_matches_every_api_app_route_and_all_17_services(
+def test_backend_serves_exactly_the_manifest_routes_and_namespaces(
     tmp_path: Path,
 ) -> None:
-    """Verify nginx location regex covers all FastAPI routes, all 17 services, and /save/* without polluting repo logs/."""
-    assert NGINX_TEMPLATE_PATH.is_file()
-    api_regex = parse_nginx_api_regex(NGINX_TEMPLATE_PATH)
-
+    """Every manifest method is a POST route and every service a Socket.IO namespace; nginx forwards them all via @backend."""
     repo_logs_before = (
         {p.name for p in REPO_LOGS_DIR.iterdir()} if REPO_LOGS_DIR.is_dir() else set()
     )
@@ -186,46 +162,33 @@ def test_nginx_template_regex_matches_every_api_app_route_and_all_17_services(
         f"Inspecting api.app polluted repo logs/: new files {repo_logs_after - repo_logs_before}"
     )
 
-    # 1. Every concrete route registered in api/app.py (16 RPC endpoints + 6 /save/* endpoints)
-    assert len(openapi_paths) >= 22, f"Expected >= 22 routes in api.app, got {openapi_paths}"
-    for route_path in openapi_paths:
-        assert api_regex.match(route_path), (
-            f"nginx API regex {api_regex.pattern!r} failed to match FastAPI route {route_path!r}"
-        )
-
-    # 2. Every registered Socket.IO namespace / service prefix (all 17 services + /save)
-    assert set(sio_namespaces) == set(ALL_17_SERVICE_PREFIXES)
-    for prefix in (*ALL_17_SERVICE_PREFIXES, "/save"):
-        assert api_regex.match(prefix), f"nginx API regex failed to match prefix {prefix!r}"
-        assert api_regex.match(f"{prefix}/status"), (
-            f"nginx API regex failed to match subpath '{prefix}/status'"
-        )
+    expected_method_routes = {
+        f"/{service.slug}/{method.slug}" for service in manifest_helpers.services() for method in service.methods
+    }
+    service_routes = {path for path in openapi_paths if not path.startswith("/save")}
+    assert service_routes == expected_method_routes
+    assert set(sio_namespaces) == set(manifest_helpers.namespaces())
 
 
-def test_nginx_template_socketio_and_spa_fallback_boundaries() -> None:
-    """Verify /socket.io/ WS proxy block and that SPA routes do NOT match the backend regex."""
+def test_nginx_template_socketio_and_static_first_fallback_to_backend() -> None:
+    """Page loads get a static file or the app, other methods and /save/ go to @backend, and /socket.io/ is a WebSocket proxy."""
     template = NGINX_TEMPLATE_PATH.read_text(encoding="utf-8")
-    api_regex = parse_nginx_api_regex(NGINX_TEMPLATE_PATH)
 
-    # SPA routes and static assets must NOT match backend API regex
-    spa_and_static_paths = [
-        "/",
-        "/admin",
-        "/admin/settings",
-        "/dashboard",
-        "/config.json",
-        "/index.html",
-        "/main.dart.js",
-        "/assets/fonts/MaterialIcons-Regular.otf",
-        "/engineservice_fake",
-        "/saved",
-    ]
-    for path in spa_and_static_paths:
-        assert not api_regex.match(path), (
-            f"SPA/static path {path!r} must NOT match backend API regex {api_regex.pattern!r}"
-        )
+    root_block = _extract_location_block(template, "location / {")
+    assert "error_page 418 = @backend;" in root_block
+    assert "if ($request_method !~ ^(GET|HEAD)$)" in root_block
+    assert "try_files $uri $uri/ /index.html;" in root_block
 
-    # /socket.io/ block with WebSocket upgrade headers and forwarding headers
+    save_block = _extract_location_block(template, "location /save/")
+    assert save_block.split() == ["error_page", "418", "=", "@backend;", "return", "418;"]
+
+    backend_block = _extract_location_block(template, "location @backend")
+    assert "proxy_pass http://proxy_backend;" in backend_block
+
+    # No service is named in nginx: routing must not depend on the system definition.
+    for service in manifest_helpers.services():
+        assert service.slug not in template, f"nginx template names service {service.slug!r}"
+
     socketio_block = _extract_location_block(template, "location /socket.io/")
     assert "proxy_pass http://proxy_backend;" in socketio_block
     assert "proxy_http_version 1.1;" in socketio_block
@@ -235,12 +198,6 @@ def test_nginx_template_socketio_and_spa_fallback_boundaries() -> None:
     assert "proxy_set_header X-Real-IP $remote_addr;" in socketio_block
     assert "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;" in socketio_block
     assert "proxy_set_header X-Forwarded-Proto $scheme;" in socketio_block
-
-    # SPA fallback location /
-    assert re.search(
-        r"location\s+/\s*\{\s*try_files\s+\$uri\s+\$uri/\s+/index\.html;\s*\}",
-        template,
-    ), "Missing SPA fallback 'try_files $uri $uri/ /index.html;' in location /"
 
 
 def test_nginx_template_config_json_no_store_and_reasonable_rest_timeout() -> None:
@@ -265,7 +222,7 @@ def test_nginx_template_config_json_no_store_and_reasonable_rest_timeout() -> No
     assert "add_header X-Frame-Options" in template
 
     # 2. REST API location block must have a reasonable bounded proxy_read_timeout (<= 120s, NOT 86400s)
-    rest_block = _extract_location_block(template, "location ~ ^/(engineservice|")
+    rest_block = _extract_location_block(template, "location @backend")
     rest_timeout_match = re.search(r"proxy_read_timeout\s+([^;]+);", rest_block)
     assert rest_timeout_match is not None, (
         f"Missing explicit proxy_read_timeout in REST API location block:\n{rest_block}"

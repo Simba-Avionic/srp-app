@@ -1,0 +1,293 @@
+{
+  "known_definition_defects": [
+    "someip.MainService.NewHBStatus"
+  ],
+  "services": {
+    "EngineService": {
+      "methods": {
+        "SetMode": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "DISARM",
+              "value": 1
+            },
+            {
+              "label": "ARM",
+              "value": 2,
+              "confirm": true
+            },
+            {
+              "label": "LAUNCH",
+              "value": 3,
+              "confirm": true
+            },
+            {
+              "label": "ABORT",
+              "value": 64
+            }
+          ]
+        }
+      }
+    },
+    "EnvApp": {
+      "events": {
+        "newTempEvent_1": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newTempEvent_2": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newTempEvent_3": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent1": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent2": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent3": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newOxidizerPressEvent": {
+          "divisor": 100,
+          "unit": "bar",
+          "smoothing": 40
+        },
+        "newPressureFeedPressEvent": {
+          "divisor": 100,
+          "unit": "bar",
+          "smoothing": 40
+        },
+        "newChamberPressEvent1": {
+          "divisor": 100,
+          "unit": "bar",
+          "smoothing": 40
+        }
+      }
+    },
+    "EnvAppFc": {
+      "events": {
+        "newBoardTempEvent_1": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent_2": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent_3": {
+          "divisor": 10,
+          "unit": "°C"
+        }
+      }
+    },
+    "FcRadioService": {
+      "methods": {
+        "SetGSEOxidizerFillValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            },
+            {
+              "label": "HALF OPEN",
+              "value": 2
+            }
+          ]
+        },
+        "SetGSEPFSFillValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            },
+            {
+              "label": "HALF OPEN",
+              "value": 2
+            }
+          ]
+        }
+      },
+      "events": {
+        "GSEOxidizerTankPressEvent": {
+          "smoothing": 40
+        },
+        "GSEPressureFeedSystemTankPressEvent": {
+          "smoothing": 40
+        }
+      }
+    },
+    "MainService": {
+      "methods": {
+        "setMode": {
+          "confirm": true
+        }
+      }
+    },
+    "PrimerService": {
+      "methods": {
+        "StartPrime": {
+          "confirm": true
+        }
+      }
+    },
+    "RecoveryService": {
+      "methods": {
+        "OpenReefedParachute": {
+          "confirm": true
+        },
+        "UnreefeParachute": {
+          "confirm": true
+        }
+      }
+    },
+    "SecEnvApp": {
+      "events": {
+        "newBoardTempEvent1": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent2": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newBoardTempEvent3": {
+          "divisor": 10,
+          "unit": "°C"
+        },
+        "newEthanolPressEvent": {
+          "divisor": 100,
+          "unit": "bar",
+          "smoothing": 40
+        },
+        "newChamberPressEvent2": {
+          "divisor": 100,
+          "unit": "bar",
+          "smoothing": 40
+        },
+        "newChamberPressEvent3": {
+          "divisor": 100,
+          "unit": "bar",
+          "smoothing": 40
+        }
+      }
+    },
+    "SecServoService": {
+      "methods": {
+        "SetEtanolMainValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
+        },
+        "SetEthanolVentValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
+        }
+      }
+    },
+    "ServoService": {
+      "methods": {
+        "SetOxidizerMainValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
+        },
+        "SetOxidizerVentValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
+        },
+        "SetOxidizerDumpValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
+        },
+        "SetPressureFeedMainValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
+        },
+        "SetPressureFeedVentValve": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "OPEN",
+              "value": 1
+            },
+            {
+              "label": "CLOSE",
+              "value": 0
+            }
+          ]
+        }
+      }
+    }
+  }
+}

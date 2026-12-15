@@ -1,127 +1,102 @@
-import csv
 import asyncio
+import csv
+import io
+import json
 import os
-from typing import Callable
-from loguru import logger
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
-from datetime import datetime
+from fastapi.responses import Response, StreamingResponse
+from loguru import logger
 
-from proxy.app.services.engineservice import EngineServiceManager
-from proxy.app.services.envapp import EnvAppManager
-from proxy.app.services.secenvapp import SecEnvAppManager
-from proxy.app.services.servoservice import ServoServiceManager
-from proxy.app.services.secservoservice import SecServoServiceManager
-from proxy.app.services.sysstatservice import SysStatServiceManager
-from proxy.app.services.envappfc import EnvAppFcManager
-from proxy.app.services.recoveryservice import RecoveryServiceManager
-from proxy.app.services.gpsservice import GPSServiceManager
-from proxy.app.services.primerservice import PrimerServiceManager
-from proxy.app.services.fcsysstatservice import FcSysStatServiceManager
-from proxy.app.services.mainservice import MainServiceManager
-from proxy.app.services.fcfileloggerapp import FcFileLoggerAppManager
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CSV_FILE_NAME = "data.csv"
+ROTATED_NAME_FORMAT = "data_%Y%m%d_%H%M%S_%f.csv"
+TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
+TIMESTAMP_COLUMN = "timestamp"
+CSV_LINE_END = b"\r\n"
+SAMPLE_INTERVAL_S = 0.1
+LOG_EVERY_ROWS = 100
+STOP_TIMEOUT_S = 5.0
+DOWNLOAD_CHUNK_BYTES = 64 * 1024
 
-current_file_dir = os.path.dirname(os.path.abspath(__file__))
-project_root = os.path.dirname(os.path.dirname(current_file_dir))
-csv_dir = os.environ.get('SRP_CSV_DATA_DIR') or os.path.join(project_root, 'desktop', 'data', 'csv')
-csv_filename = os.path.join(csv_dir, 'data.csv')
+csv_dir = Path(os.environ.get("SRP_CSV_DATA_DIR") or PROJECT_ROOT / "desktop" / "data" / "csv")
+csv_path = csv_dir / CSV_FILE_NAME
 
-os.makedirs(csv_dir, exist_ok=True)
-
-logger.info(f"CSV file will be saved to: {csv_filename}")
+csv_dir.mkdir(parents=True, exist_ok=True)
 
 csv_lock = asyncio.Lock()
-
-managers = [
-    FcFileLoggerAppManager(),
-    EngineServiceManager(),
-    EnvAppManager(),
-    SecEnvAppManager(),
-    ServoServiceManager(),
-    SecServoServiceManager(),
-    SysStatServiceManager(),
-    EnvAppFcManager(),
-    RecoveryServiceManager(),
-    GPSServiceManager(),
-    PrimerServiceManager(),
-    FcSysStatServiceManager(),
-    MainServiceManager(),
-]
+# Start, stop and reset take turns, so a start cannot revive a writer that a stop is still waiting for.
+lifecycle_lock = asyncio.Lock()
 
 save_task = None
 collect_data_flag = False
-first_write = True
 
-# (column_name, getter) — unikalne nazwy kolumn, ta sama kolejność przy zapisie
 _data_columns: list[tuple[str, Callable[[], object]]] = []
+header = [TIMESTAMP_COLUMN]
 
 
-def _build_data_columns() -> list[tuple[str, Callable[[], object]]]:
-    columns: list[tuple[str, Callable[[], object]]] = []
-    for manager in managers:
-        manager_name = type(manager).__name__.replace("Manager", "").lower()
-        for method_name in sorted(dir(manager)):
-            if not method_name.startswith("get"):
-                continue
-            method = getattr(manager, method_name, None)
-            if not callable(method):
-                continue
-            event_name = method_name[4:].lower()
-            column_name = f"{manager_name}_{event_name}"
-            columns.append((column_name, method))
-    return columns
-
-
-_data_columns = _build_data_columns()
-header = ['timestamp'] + [name for name, _ in _data_columns]
+def set_columns(columns: list[tuple[str, Callable[[], object]]]) -> None:
+    global _data_columns, header
+    _data_columns = columns
+    header = [TIMESTAMP_COLUMN] + [name for name, _ in columns]
+    logger.info("CSV file will be saved to: {} with {} columns", csv_path, len(header))
 
 
 def _format_value(value) -> str:
     if value is None:
-        return ''
+        return ""
     return str(value)
 
 
 def _collect_row() -> list[str]:
-    timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')
-    row = [timestamp]
-    for _, getter in _data_columns:
+    row = [datetime.now().strftime(TIMESTAMP_FORMAT)]
+    for name, getter in _data_columns:
         try:
             row.append(_format_value(getter()))
-        except Exception as e:
-            logger.exception("Error reading value from {}: {}", getter, e)
-            row.append('')
+        except Exception as error:
+            logger.exception("Error reading CSV column {}: {}", name, error)
+            row.append("")
     return row
 
 
-async def write_row_to_csv(row, is_header=False):
-    global first_write
+async def write_row_to_csv(row: list[str]) -> None:
     try:
         async with csv_lock:
-            with open(csv_filename, mode='a', newline='', encoding='utf-8') as file:
-                writer = csv.writer(file)
-                if is_header and first_write:
-                    writer.writerow(header)
-                    logger.info(f"Wrote CSV header with {len(header)} columns")
-                    first_write = False
-                elif not is_header:
-                    writer.writerow(row)
-                file.flush()
-                os.fsync(file.fileno())
-    except Exception as e:
-        logger.exception("Error writing to CSV file '{}': {}", csv_filename, e)
+            await _run_to_completion(_append_row, row)
+    except Exception as error:
+        logger.exception("Error writing to CSV file '{}': {}", csv_path, error)
         raise
 
 
+async def _run_to_completion(function: Callable[..., None], *args: object) -> None:
+    # A thread cannot be cancelled. If the task is, keep csv_lock until the file write really ends,
+    # or a reset or a new recording would race a write that is still going.
+    write = asyncio.ensure_future(asyncio.to_thread(function, *args))
+    try:
+        await asyncio.shield(write)
+    except asyncio.CancelledError:
+        await write
+        raise
+
+
+def _append_row(row: list[str]) -> None:
+    with csv_path.open(mode="a", newline="", encoding="utf-8") as file:
+        csv.writer(file).writerow(row)
+        file.flush()
+        os.fsync(file.fileno())
+
+
 async def save_to_csv(data_generator):
-    global collect_data_flag, first_write
+    global collect_data_flag
     row_count = 0
 
     try:
-        logger.info(f"Starting to save data to CSV file: {csv_filename}")
-        if first_write:
-            await write_row_to_csv(None, is_header=True)
+        logger.info("Starting to save data to CSV file: {}", csv_path)
+        async with csv_lock:
+            await _run_to_completion(_start_file)
 
         async for row in data_generator:
             if not collect_data_flag:
@@ -129,31 +104,58 @@ async def save_to_csv(data_generator):
                 break
             await write_row_to_csv(row)
             row_count += 1
-            if row_count % 100 == 0:
-                non_empty = sum(1 for cell in row[1:] if cell != '')
-                logger.info(f"Saved {row_count} rows (last row non-empty fields: {non_empty})")
+            if row_count % LOG_EVERY_ROWS == 0:
+                non_empty = sum(1 for cell in row[1:] if cell != "")
+                logger.info("Saved {} rows (last row non-empty fields: {})", row_count, non_empty)
 
-        logger.info(f"Finished saving. Total rows saved: {row_count}")
-    except Exception as e:
-        logger.exception("Error in save_to_csv: {}", e)
+        logger.info("Finished saving. Total rows saved: {}", row_count)
+    except Exception as error:
+        logger.exception("Error in save_to_csv: {}", error)
     finally:
         collect_data_flag = False
         logger.info("Save task finished, collect_data_flag reset to False")
 
 
-async def collect_manager_data():
+def _start_file() -> None:
+    if csv_path.exists() and csv_path.stat().st_size > 0:
+        if _existing_header() == header:
+            _end_last_line()
+            return
+        rotated = csv_dir / datetime.now().strftime(ROTATED_NAME_FORMAT)
+        csv_path.replace(rotated)
+        logger.warning("CSV columns changed or the header is unreadable, moved the old file to {}", rotated)
+    _append_row(header)
+
+
+def _existing_header() -> list[str] | None:
+    try:
+        with csv_path.open(newline="", encoding="utf-8") as file:
+            return next(csv.reader(file), [])
+    except (UnicodeDecodeError, csv.Error):
+        return None
+
+
+def _end_last_line() -> None:
+    # A run that died mid-row leaves no line ending; without one the next row would join the broken one.
+    with csv_path.open("rb+") as file:
+        file.seek(-1, os.SEEK_END)
+        if file.read(1) != b"\n":
+            file.write(CSV_LINE_END)
+
+
+async def sample_rows():
     logger.info("Starting data collection loop")
     row_count = 0
     while collect_data_flag:
         row = _collect_row()
         row_count += 1
-        if row_count % 100 == 0:
-            non_empty = sum(1 for cell in row[1:] if cell != '')
-            logger.debug(f"Collected {row_count} rows (non-empty fields: {non_empty})")
+        if row_count % LOG_EVERY_ROWS == 0:
+            non_empty = sum(1 for cell in row[1:] if cell != "")
+            logger.debug("Collected {} rows (non-empty fields: {})", row_count, non_empty)
         yield row
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(SAMPLE_INTERVAL_S)
 
-    logger.info(f"Stopped data collection. Total rows collected: {row_count}")
+    logger.info("Stopped data collection. Total rows collected: {}", row_count)
 
 
 save_router = APIRouter(prefix="/save", tags=["save"])
@@ -161,90 +163,126 @@ save_router = APIRouter(prefix="/save", tags=["save"])
 
 @save_router.post("/start")
 async def start_collecting():
-    global collect_data_flag, save_task, first_write
+    global collect_data_flag, save_task
 
-    if collect_data_flag and save_task and not save_task.done():
-        return {"status": "Already collecting data", "file": csv_filename}
+    async with lifecycle_lock:
+        if collect_data_flag and save_task and not save_task.done():
+            return {"status": "Already collecting data", "file": str(csv_path)}
 
-    if save_task and save_task.done():
-        save_task = None
-
-    collect_data_flag = True
-    data_generator = collect_manager_data()
-    save_task = asyncio.create_task(save_to_csv(data_generator))
-    logger.info(f"Started collecting data to file: {csv_filename}")
-    return {"status": "Started collecting data", "file": csv_filename}
+        collect_data_flag = True
+        save_task = asyncio.create_task(save_to_csv(sample_rows()))
+    logger.info("Started collecting data to file: {}", csv_path)
+    return {"status": "Started collecting data", "file": str(csv_path)}
 
 
 @save_router.post("/stop")
 async def stop_collecting():
     global collect_data_flag, save_task
 
-    collect_data_flag = False
-
-    if save_task and not save_task.done():
-        try:
-            await asyncio.wait_for(save_task, timeout=5.0)
-        except asyncio.TimeoutError:
-            logger.warning("Timeout waiting for save task to finish")
-            save_task.cancel()
-        except Exception as e:
-            logger.exception("Error stopping save task: {}", e)
-
-    save_task = None
+    async with lifecycle_lock:
+        collect_data_flag = False
+        if save_task and not save_task.done():
+            try:
+                # wait_for cancels the task on timeout and waits for it to end, and the task finishes its
+                # in-flight write before it ends, so no writer outlives the stop.
+                await asyncio.wait_for(save_task, timeout=STOP_TIMEOUT_S)
+            except TimeoutError:
+                logger.warning("Timeout waiting for save task to finish")
+            except Exception as error:
+                logger.exception("Error stopping save task: {}", error)
+        save_task = None
     logger.info("Stopped collecting data")
     return {"status": "Stopped collecting data"}
 
 
 @save_router.post("/reset")
 async def reset_csv_file():
-    global first_write, collect_data_flag, save_task
+    async with lifecycle_lock:
+        if collect_data_flag:
+            return {"status": "error", "message": "Stop collecting before reset"}
+        async with csv_lock:
+            await asyncio.to_thread(csv_path.unlink, missing_ok=True)
 
-    if collect_data_flag:
-        return {"status": "error", "message": "Stop collecting before reset"}
-
-    if os.path.exists(csv_filename):
-        os.remove(csv_filename)
-
-    first_write = True
-    logger.info("CSV file reset: {}", csv_filename)
-    return {"status": "CSV file reset", "file": csv_filename}
+    logger.info("CSV file reset: {}", csv_path)
+    return {"status": "CSV file reset", "file": str(csv_path)}
 
 
 @save_router.get("/data")
-async def get_csv_data():
-    if not os.path.exists(csv_filename):
-        return {"rows": []}
+async def get_csv_data() -> Response:
+    # Only the snapshot needs the lock; parsing and encoding a long recording happen off the event loop
+    # and outside the lock, so commands, Socket.IO and the recorder keep running meanwhile.
+    async with csv_lock:
+        snapshot = await asyncio.to_thread(_open_snapshot)
+    body = await asyncio.to_thread(_rows_json, snapshot)
+    return Response(content=body, media_type="application/json")
 
-    with open(csv_filename, mode='r', encoding='utf-8') as file:
-        reader = csv.reader(file)
-        return {"rows": list(reader)}
+
+def _open_snapshot() -> tuple[io.BufferedReader, int] | None:
+    try:
+        file = csv_path.open("rb")
+    except FileNotFoundError:
+        return None
+    return file, os.fstat(file.fileno()).st_size
+
+
+def _rows_json(snapshot: tuple[io.BufferedReader, int] | None) -> bytes:
+    encoded_rows: list[str] = []
+    if snapshot is not None:
+        file, size = snapshot
+        with file:
+            text = file.read(size).decode("utf-8")
+        # One row per step, not one big C call, so this thread gives the event loop the GIL between rows.
+        for row in csv.reader(io.StringIO(text, newline="")):
+            encoded_rows.append(json.dumps(row))
+    return ('{"rows":[' + ",".join(encoded_rows) + "]}").encode("utf-8")
 
 
 @save_router.get("/download")
-async def download_csv():
-    if not os.path.exists(csv_filename):
+async def download_csv() -> StreamingResponse:
+    # Serve exactly the bytes present now: the recorder keeps appending, and a body longer than the
+    # declared Content-Length makes the server drop the connection mid-download.
+    async with csv_lock:
+        snapshot = await asyncio.to_thread(_open_snapshot)
+    if snapshot is None:
         raise HTTPException(status_code=404, detail="CSV file not found")
-
-    return FileResponse(
-        csv_filename,
+    file, size = snapshot
+    return StreamingResponse(
+        _stream_prefix(file, size),
         media_type="text/csv",
-        filename="data.csv",
+        headers={"Content-Length": str(size), "Content-Disposition": f'attachment; filename="{CSV_FILE_NAME}"'},
     )
+
+
+async def _stream_prefix(file: io.BufferedReader, size: int) -> AsyncIterator[bytes]:
+    try:
+        remaining = size
+        while remaining > 0:
+            chunk = await asyncio.to_thread(file.read, min(DOWNLOAD_CHUNK_BYTES, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+    finally:
+        file.close()
 
 
 @save_router.get("/status")
 async def get_save_status():
-    row_count = 0
-    if os.path.exists(csv_filename):
-        with open(csv_filename, mode='r', encoding='utf-8') as file:
-            row_count = max(0, sum(1 for _ in file) - 1)
-
+    async with csv_lock:
+        exists, size_bytes, row_count = await asyncio.to_thread(_file_stats)
     return {
         "collecting": collect_data_flag,
-        "file": csv_filename,
-        "exists": os.path.exists(csv_filename),
-        "size_bytes": os.path.getsize(csv_filename) if os.path.exists(csv_filename) else 0,
+        "file": str(csv_path),
+        "exists": exists,
+        "size_bytes": size_bytes,
         "row_count": row_count,
         "task_running": save_task is not None and not save_task.done(),
     }
+
+
+def _file_stats() -> tuple[bool, int, int]:
+    if not csv_path.exists():
+        return False, 0, 0
+    with csv_path.open("rb") as file:
+        line_count = sum(1 for _ in file)
+    return True, csv_path.stat().st_size, max(0, line_count - 1)

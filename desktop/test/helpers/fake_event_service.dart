@@ -7,8 +7,8 @@ class FakeEventService extends EventService {
   bool disconnected = false;
   bool disposed = false;
   int disposeCount = 0;
-  void Function(String)? _callback;
-  void Function(String)? lastRegisteredCallback;
+  void Function(dynamic)? _callback;
+  void Function(dynamic)? lastRegisteredCallback;
   void Function(bool)? _connectionCallback;
   void Function(bool)? lastRegisteredConnectionCallback;
 
@@ -39,7 +39,7 @@ class FakeEventService extends EventService {
   }
 
   @override
-  void onEventResponse(void Function(String) callback) {
+  void onEventResponse(void Function(dynamic) callback) {
     _callback = callback;
     lastRegisteredCallback = callback;
   }
@@ -50,7 +50,7 @@ class FakeEventService extends EventService {
     lastRegisteredConnectionCallback = callback;
   }
 
-  void emitEvent(String value) {
+  void emitEvent(dynamic value) {
     _callback?.call(value);
   }
 
@@ -63,7 +63,7 @@ class FakeEventService extends EventService {
   /// Invokes the last callback registered by [EventWidget] even after
   /// [dispose] has been called, genuinely exercising the widget's `!mounted`
   /// guard against late asynchronous callbacks.
-  void emitLateEventAfterDispose(String value) {
+  void emitLateEventAfterDispose(dynamic value) {
     lastRegisteredCallback?.call(value);
   }
 
