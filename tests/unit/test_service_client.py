@@ -76,6 +76,7 @@ BUSY_LOOP_S = 1.5
 REPLY_WAIT_S = 2
 # SOME/IP reserves 0x20-0x5E for errors specific to a service or method.
 APPLICATION_RETURN_CODE = 0x20
+E_OK = 0x00
 
 
 class StoreFailingOnBusyLoop(StoreWithTimeout):
@@ -483,7 +484,6 @@ async def test_should_keep_sending_when_another_instance_or_version_of_the_servi
     [
         {"instance_id": OTHER_INSTANCE_ID},
         {"major_version": SERVICE.major_version + 1},
-        {"minor_version": OTHER_MINOR_VERSION},
     ],
 )
 async def test_should_send_nothing_when_only_an_offer_the_client_cannot_use_follows_a_stop_offer(
@@ -647,6 +647,21 @@ async def test_should_return_the_ecu_answer_at_once_when_it_carries_an_applicati
 
     # then
     assert (result.message_type, result.return_code.name, result.payload) == expected
+
+
+async def test_should_reach_the_ecu_when_it_offers_a_newer_minor_version(loopback_sd: LoopbackSd):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer(minor_version=OTHER_MINOR_VERSION))
+    answering = asyncio.create_task(answer_once(loopback_sd.ecu, MessageType.RESPONSE, E_OK))
+    expected = (MessageType.RESPONSE.value, E_OK)
+
+    # when
+    async with asyncio.timeout(REPLY_WAIT_S):
+        result = await loopback_sd.client.call(METHOD, OPEN)
+    await answering
+
+    # then
+    assert (result.message_type.value, result.return_code.value) == expected
 
 
 async def call_briefly(client: ServiceClient) -> None:

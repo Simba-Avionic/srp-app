@@ -33,6 +33,9 @@ SOMEIPY_NOT_FOUND = "not found yet"
 STOP_OFFER_TTL = 0
 REPLY_TYPES = frozenset({MessageType.RESPONSE.value, MessageType.ERROR.value})
 SOMEIPY_RETURN_CODES = frozenset(code.value for code in ReturnCode)
+# Minor versions are backward compatible, so an ECU offering a newer minor than the definition still speaks our methods.
+# someipy otherwise requires the client's minor (default 0) exactly, so a minor bump made every command 503 "ECU not found".
+ANY_MINOR_VERSION = 0xFFFFFFFF
 
 
 class EcuOfflineError(RuntimeError):
@@ -158,6 +161,7 @@ class ServiceClient:
 
     async def _start(self, service_discovery: Any) -> None:
         builder = ServiceBuilder().with_service_id(self.spec.id).with_major_version(self.spec.major_version)
+        builder = builder.with_minor_version(ANY_MINOR_VERSION)
         if self.spec.eventgroup_id is not None:
             builder = builder.with_eventgroup(EventGroup(id=self.spec.eventgroup_id, event_ids=list(self._events_by_id)))
         self._instance = await construct_client_service_instance(

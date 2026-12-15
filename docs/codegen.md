@@ -34,7 +34,8 @@ srp_app.json ──────────────────────�
 - Files: every `*.json` under `someip/`, sorted. Top-level keys: `include` (ignored, types resolve
   globally), `package`, `someip`, `data_structure`, `endian` (only `"little"`; anything else is an error).
 - Service keys: `service_id` (1 to 0xFFFE), `major_version` (default 1), `minor_version` (default 0,
-  unused), `methods`, `events`. Method keys: `id` (0 to 0x7FFF), `desc` (a string), `data_structure`
+  validated only: the backend accepts an ECU offering any minor version of the major version, because
+  minor versions are backward compatible), `methods`, `events`. Method keys: `id` (0 to 0x7FFF), `desc` (a string), `data_structure`
   with `in` and `out`. Event keys: `id` (0x8000 to 0xFFFE), `desc` (a string), `data_structure` with
   `out`. A missing
   direction is `void`.
