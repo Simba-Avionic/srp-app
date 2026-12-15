@@ -200,6 +200,10 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
 - Confirm: a dialog names the service, method and value (`Send an empty value to …` for an empty
   text box); cancel sends nothing. A tap outside the dialog does nothing, so the second tap of a quick
   double tap cannot cancel the command unseen; only CANCEL, SEND or Escape close it.
+- A second tap that would send the same value within a double tap's time (Flutter's `kDoubleTapTimeout`,
+  300 ms) is ignored: the flight software answers a mode it is already in with `false`, so the result would
+  read `Rejected (false)` although the first command worked. Another option (ABORT right after another
+  mode), or the same one tapped again later (a retry), is sent at once.
 - Results: the decoded value; `false` shows as `Rejected (false)` in red; a 502 with `"sent": true`
   shows `Sent, reply unreadable`; 503 shows `Not sent (ECU offline)`; 504 shows `Sent, not confirmed`;
   other failures show `Error`.

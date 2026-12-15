@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,12 @@ import '../helpers/test_reset.dart';
 
 const _service = 'TankService';
 const _slug = 'tankservice';
+const _modeOptions = [
+  OptionDef(label: 'DISARM', value: 1, confirm: false),
+  OptionDef(label: 'ABORT', value: 64, confirm: false),
+];
+// Shorter than kDoubleTapTimeout, as a hurried double tap is.
+const _withinDoubleTap = Duration(milliseconds: 80);
 
 void main() {
   setUp(() {
@@ -547,5 +554,63 @@ void main() {
         expect((find.byType(AlertDialog).evaluate().length, requests.length), expected);
       },
     );
+
+    testWidgets('should send once when an option is tapped twice quickly', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeButtonsMethod(name: 'SetMode', options: _modeOptions), echoClient(requests)));
+      final abort = find.byKey(const Key('btn-TankService-SetMode-abort'));
+      final expected = [
+        {'setmode': '64'},
+      ];
+
+      // when
+      await tester.tap(abort);
+      await tester.pump(_withinDoubleTap);
+      await tester.tap(abort);
+      await tester.pumpAndSettle();
+
+      // then
+      expect(requests.map((request) => json.decode(request.body)).toList(), expected);
+    });
+
+    testWidgets('should send another option at once when it is tapped right after the first', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeButtonsMethod(name: 'SetMode', options: _modeOptions), echoClient(requests)));
+      final expected = [
+        {'setmode': '1'},
+        {'setmode': '64'},
+      ];
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-SetMode-disarm')));
+      await tester.pump(_withinDoubleTap);
+      await tester.tap(find.byKey(const Key('btn-TankService-SetMode-abort')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect(requests.map((request) => json.decode(request.body)).toList(), expected);
+    });
+
+    testWidgets('should send the same option again when it is tapped after a double tap time', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeButtonsMethod(name: 'SetMode', options: _modeOptions), echoClient(requests)));
+      final abort = find.byKey(const Key('btn-TankService-SetMode-abort'));
+      final expected = [
+        {'setmode': '64'},
+        {'setmode': '64'},
+      ];
+
+      // when
+      await tester.tap(abort);
+      await tester.pump(kDoubleTapTimeout);
+      await tester.tap(abort);
+      await tester.pumpAndSettle();
+
+      // then
+      expect(requests.map((request) => json.decode(request.body)).toList(), expected);
+    });
   });
 }

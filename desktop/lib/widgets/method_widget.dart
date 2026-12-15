@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:desktop/data/system_model.dart';
@@ -27,10 +30,13 @@ class _MethodWidgetState extends State<MethodWidget> {
 
   String _result = '';
   int _requestSeq = 0;
+  String? _lastSentInput;
+  Timer? _repeatWindow;
   final TextEditingController _inputController = TextEditingController();
 
   @override
   void dispose() {
+    _repeatWindow?.cancel();
     _inputController.dispose();
     super.dispose();
   }
@@ -90,7 +96,7 @@ class _MethodWidgetState extends State<MethodWidget> {
   }
 
   Future<void> _sendRequest(String? input) async {
-    if (!mounted) {
+    if (!mounted || _isRepeatTap(input)) {
       return;
     }
     final seq = ++_requestSeq;
@@ -122,6 +128,20 @@ class _MethodWidgetState extends State<MethodWidget> {
         _result = _errorLabel(e);
       });
     }
+  }
+
+  // The flight software refuses a mode it is already in, so the second tap of a double tap on ABORT came back
+  // false and the result read "Rejected (false)" although the first ABORT worked. Only the same value within a
+  // double tap's time is ignored: another option (ABORT during LAUNCH) or a deliberate retry of a lost command
+  // still goes out, which a guard held until the reply (up to 10 s) would block.
+  bool _isRepeatTap(String? input) {
+    if (input == _lastSentInput && (_repeatWindow?.isActive ?? false)) {
+      return true;
+    }
+    _lastSentInput = input;
+    _repeatWindow?.cancel();
+    _repeatWindow = Timer(kDoubleTapTimeout, () {});
+    return false;
   }
 
   ButtonStyle _actionButtonStyle(BuildContext context) {
