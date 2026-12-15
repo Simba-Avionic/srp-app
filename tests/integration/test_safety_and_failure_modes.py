@@ -962,3 +962,77 @@ class TestEcuDisconnectStaleTelemetry:
             f"Backend served stale value {payload!r} 6s after ECU disconnect without "
             "stale=True, connected=False, age_ms>=5000, or response=None"
         )
+
+
+@pytest.fixture(scope="class")
+def silent_ecu_backend(
+    tmp_path_factory: pytest.TempPathFactory,
+    srp_simulations_dir: Any,
+) -> Iterator[dict[str, Any]]:
+    """EnvApp sends one oxidizer tank pressure, then keeps offering over SD but publishes nothing for 6 s.
+
+    The backend starts first and the event is sent 3 s after the simulator, so the backend has subscribed by then.
+    """
+    work_dir = tmp_path_factory.mktemp("silent_ecu")
+    sim = SrpSimulatorProcess(
+        scenario={
+            "EnvApp": [
+                {"event": "newOxidizerPressEvent", "value": 4200, "seconds_after_start": 3.0},
+            ]
+        },
+        services=["EnvApp"],
+        loop=False,
+        log_dir=work_dir / "sim",
+        sim_dir=srp_simulations_dir,
+    )
+    backend = SrpBackendProcess(
+        csv_dir=work_dir / "csv",
+        log_dir=work_dir / "backend_logs",
+    )
+
+    backend.start()
+    try:
+        sim.start()
+        deadline = time.monotonic() + 12.0
+        live_payload = asyncio.run(_poll_once(backend.base_url, "/envapp", "newoxidizerpressevent"))
+        while live_payload.get("response") is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+            live_payload = asyncio.run(_poll_once(backend.base_url, "/envapp", "newoxidizerpressevent"))
+        if live_payload.get("response") != 42.0:
+            raise RuntimeError(f"Setup never received the tank pressure: {live_payload!r}")
+
+        time.sleep(6.0)
+        if not sim.is_running:
+            raise RuntimeError("Simulator exited, so this would test a lost offer instead of a silent ECU")
+
+        yield asyncio.run(_poll_once(backend.base_url, "/envapp", "newoxidizerpressevent"))
+    finally:
+        stop_errors: list[Exception] = []
+        for stopper in (backend.stop, sim.stop):
+            try:
+                stopper()
+            except Exception as exc:
+                stop_errors.append(exc)
+        if stop_errors:
+            raise stop_errors[0]
+
+
+class TestSilentEcuStaleTelemetry:
+    """An ECU whose SD keeps offering while its application stops publishing (hung task, dead sensor)."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason="KNOWN SAFETY GAP: an ECU that keeps offering over SD but stops publishing an event still shows that "
+        "event's last value as live; definitions carry no cycle time, so the backend cannot tell silence from no change",
+    )
+    def test_silent_ecu_should_not_serve_its_last_value_as_live(self, silent_ecu_backend: dict[str, Any]) -> None:
+        """Target contract: a cyclic value not refreshed for 6 s is cleared or flagged stale."""
+        payload = silent_ecu_backend
+        has_staleness_flag = payload.get("stale") is True or payload.get("connected") is False
+        age_ms = payload.get("age_ms")
+        has_valid_stale_age = isinstance(age_ms, (int, float)) and not isinstance(age_ms, bool) and age_ms >= 5000
+        cleared_value = payload.get("response") is None
+        assert has_staleness_flag or has_valid_stale_age or cleared_value, (
+            f"Backend served {payload!r} as live 6s after the ECU stopped publishing while still offering"
+        )

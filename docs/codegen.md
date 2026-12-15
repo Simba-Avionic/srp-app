@@ -209,7 +209,18 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
   received, unrounded (a GPS coordinate rounded to two decimals is off by about a kilometre).
 - The backend forgets every event value of an ECU that stops offering its service (a StopOffer, or no offer
   within the SD TTL), so the UI shows `-` and the CSV an empty cell instead of the last value as if live.
-  A StopOffer clears the values at once, even if a new offer follows directly.
+  A StopOffer clears the values at once, even if a new offer follows directly. An ECU that goes away without one
+  keeps its values until the TTL in its offers runs out (5 s in the simulators, with an offer every 1 s).
+  The real ECUs' offer TTL and cyclic offer delay are an open question
+  for the hardware team; an ECU that offers with TTL 0xFFFFFF ("until reboot") is never timed out, so a pulled
+  cable or a dead ECU would keep its last values. An ECU that keeps offering but stops publishing an event
+  also keeps that event's last value, because definitions carry no cycle time (a known gap, see
+  [TESTING.md](TESTING.md#4-known-gaps-xfail-tracker)). After an outage the client subscribes again; the
+  simulators (someipy servers) do not resend current values on a new subscription, so an event they send only
+  on change shows `-` until it next changes. That is deliberate: a change made during the outage was never
+  received, so the old value may be wrong. On the rocket the gap is short for the engine state: the flight
+  software's EngineService republishes `currentmode` every second, not only on change
+  (`apps/ec/engine_service/engine_app.cpp`, `EngineApp::Run`).
 - Stable identifiers (tests depend on them): keys `service-card-<Service>`,
   `method-<Service>-<Method>`, `btn-<Service>-<Method>-<suffix>` where suffix is `send` or the
   option label lowercased with spaces as `-`, `input-…`, `result-…`, `event-<Service>-<Event>`,
