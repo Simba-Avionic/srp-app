@@ -37,7 +37,7 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
 | `unit` | Codegen rules, manifest, codec, settings, generated files vs. `system_definition` (`tests/unit`) | No |
 | `integration` | Backend integration tests (`tests/integration`: live SOME/IP suites + Nginx/entrypoint checks) | Yes (except `nginx`) |
 | `someip` | Live SOME/IP Service Discovery, event subscriptions, and RPC method calls | Yes |
-| `safety` | Timeouts, auth, ECU disconnect, malformed inputs, failure modes (`tests/integration/test_safety_and_failure_modes.py`) | Yes |
+| `safety` | Timeouts, auth, ECU disconnect and stop offers, malformed inputs, failure modes (`tests/integration/test_safety_and_failure_modes.py`, `tests/integration/test_ecu_stop_offer_someip.py`) | Yes |
 | `csv` | `/save/*` lifecycle, column schema, crash durability, restart behavior (`tests/integration/test_csv_durability.py`) | Yes |
 | `nginx` | Nginx route regex coverage, WebSocket headers, `docker-entrypoint.sh` (`tests/integration/test_nginx_and_docker_config.py`) | No (Docker optional) |
 | `e2e_web` | Headless Chromium Playwright tests against built Flutter Web bundle (`tests/e2e_web`) | Yes |
