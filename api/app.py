@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 from socketio import ASGIApp, AsyncServer
 from someipy.logging import set_someipy_log_level
+from someipy.service_discovery import construct_service_discovery
 
 from api.common import ecu_offline_response, error_response, method_result_response, no_reply_response
 from api.save_to_file.router import save_router, set_columns, stop_collecting
@@ -22,7 +23,7 @@ from codegen.definitions import csv_column, parse_json
 from codegen.model import MANIFEST_PATH, REPO_ROOT, MethodSpec, load_manifest
 from proxy.app.codec import Codec, InputError, parse_argument
 from proxy.app.service_client import EcuOfflineError, ServiceClient
-from proxy.app.services.service_discovery import initialize_service_discovery
+from proxy.app.settings import INTERFACE_IP, MULTICAST_GROUP, SD_PORT
 
 LOGS_DIR = Path(os.environ.get("SRP_LOGS_DIR") or REPO_ROOT / "logs")
 LOG_FILE_PATTERN = "app_{time}.log"
@@ -172,7 +173,7 @@ async def log_requests(request: Request, call_next: Callable[[Request], Awaitabl
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    service_discovery = await initialize_service_discovery()
+    service_discovery = await construct_service_discovery(MULTICAST_GROUP, SD_PORT, INTERFACE_IP)
     set_someipy_log_level(logging.INFO)
     tasks = [asyncio.create_task(client.run(service_discovery), name=client.spec.name) for client in clients]
     try:
