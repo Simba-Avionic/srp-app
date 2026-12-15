@@ -20,8 +20,6 @@ if str(REPO_ROOT) not in sys.path:
 from tests.harness import (  # noqa: E402
     SrpBackendProcess,
     SrpSimulatorProcess,
-    SrpWebProxyServer,
-    find_free_port,
     find_srp_simulations_dir,
     find_system_definition_dir,
 )
@@ -147,15 +145,9 @@ def system_definition_dir() -> Path:
 
 
 @pytest.fixture
-def free_port() -> int:
-    return find_free_port()
-
-
-@pytest.fixture
 def _harness_teardown_registry() -> Iterator[dict[str, list[Any]]]:
-    """Ensure spawned harness resources tear down strictly in order: web_proxy -> backend -> simulator."""
+    """Ensure spawned harness resources tear down strictly in order: backend -> simulator."""
     registry: dict[str, list[Any]] = {
-        "web_proxy": [],
         "backend": [],
         "simulator": [],
     }
@@ -163,7 +155,7 @@ def _harness_teardown_registry() -> Iterator[dict[str, list[Any]]]:
         yield registry
     finally:
         errors: list[Exception] = []
-        for bucket in ("web_proxy", "backend", "simulator"):
+        for bucket in ("backend", "simulator"):
             for inst in reversed(registry[bucket]):
                 try:
                     inst.stop()
@@ -250,36 +242,6 @@ def backend_factory(
         if start:
             backend.start()
         return backend
-
-    yield _create
-
-
-@pytest.fixture
-def web_proxy_factory(
-    _harness_teardown_registry: dict[str, list[Any]],
-) -> Iterator[Callable[..., SrpWebProxyServer]]:
-    """Factory fixture spawning threaded SrpWebProxyServer instances cleaned up on teardown."""
-    spawned: list[SrpWebProxyServer] = []
-
-    def _create(
-        backend_base_url: str,
-        *,
-        admin_password: str = "srp-admin",
-        static_dir: Path | None = None,
-        start: bool = True,
-        **kwargs: Any,
-    ) -> SrpWebProxyServer:
-        proxy = SrpWebProxyServer(
-            backend_base_url=backend_base_url,
-            static_dir=static_dir,
-            admin_password=admin_password,
-            **kwargs,
-        )
-        spawned.append(proxy)
-        _harness_teardown_registry["web_proxy"].append(proxy)
-        if start:
-            proxy.start()
-        return proxy
 
     yield _create
 
