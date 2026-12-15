@@ -159,7 +159,9 @@ Responses:
 | 503 | `{"error": "<Service> (0x<service id, 4 hex digits>): ECU not found within 2.5s, command not sent", "sent": false}` | service not offered within 2.5 s |
 | 503 | `{"error": "<Service> (0x<service id, 4 hex digits>): ECU went offline, command not sent", "sent": false}` | the ECU stopped offering the service between the lookup and the send; nothing was sent |
 | 503 | `{"error": "<Service>: SOME/IP client did not start on <ip>:<port>: <error>", "sent": false, "reason": "client_not_started"}` | the backend's own SOME/IP client for this service failed to start; the ECU may be fine |
-| 504 | `{"error": "Command sent, but the ECU did not confirm it", "sent": true}` | no reply. someipy also drops replies with application return codes (0x0B and up), so those end here after its timeout. |
+| 504 | `{"error": "Command sent, but the ECU did not confirm it", "sent": true}` | no reply within 10 s (someipy's reply timeout) |
+
+A return code that is not one of the generic SOME/IP codes 0x00-0x0A, such as an ECU's own 0x20-0x5E, is named by its hex value (`"0x20"`) in `code` and `return_code`.
 
 `/save/*` keeps its routes and response bodies; what changed is how the CSV file is written (see CSV).
 

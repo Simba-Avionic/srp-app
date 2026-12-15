@@ -72,6 +72,10 @@ START_AFTER_EXPIRY_S = 0.001
 MAX_REMOVES = 100
 # Longer than someipy may take to store an offer while the loop is busy, for example with a burst of SD messages.
 BUSY_LOOP_S = 1.5
+# Far below someipy's 10 s reply timeout, so a reply that someipy drops fails the test quickly.
+REPLY_WAIT_S = 2
+# SOME/IP reserves 0x20-0x5E for errors specific to a service or method.
+APPLICATION_RETURN_CODE = 0x20
 
 
 class StoreFailingOnBusyLoop(StoreWithTimeout):
@@ -93,6 +97,7 @@ class FakeInstance:
         self.sent: list[bytes] = []
         self.on_event: Callable[[Any], None] | None = None
         self._offered_services = StoreFailingOnBusyLoop()
+        self._someip_endpoint = SimpleNamespace(set_someip_callback=lambda callback: None)
 
     @property
     def found(self) -> bool:
@@ -626,6 +631,24 @@ async def test_should_serve_event_values_when_the_ecu_restarts_on_another_port_a
     assert loopback_sd.client.value(EVENT.slug) == expected
 
 
+@pytest.mark.parametrize("message_type", [MessageType.RESPONSE, MessageType.ERROR])
+async def test_should_return_the_ecu_answer_at_once_when_it_carries_an_application_return_code(
+    loopback_sd: LoopbackSd, message_type: MessageType
+):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer())
+    answering = asyncio.create_task(answer_once(loopback_sd.ecu, message_type, APPLICATION_RETURN_CODE))
+    expected = (message_type, "0x20", b"")
+
+    # when
+    async with asyncio.timeout(REPLY_WAIT_S):
+        result = await loopback_sd.client.call(METHOD, OPEN)
+    await answering
+
+    # then
+    assert (result.message_type, result.return_code.name, result.payload) == expected
+
+
 async def call_briefly(client: ServiceClient) -> None:
     await finish_briefly(asyncio.create_task(client.call(METHOD, OPEN)))
 
@@ -636,6 +659,17 @@ async def finish_briefly(call: asyncio.Task[Any]) -> None:
     call.cancel()
     with suppress(asyncio.CancelledError, EcuOfflineError):
         await call
+
+
+async def answer_once(ecu: socket.socket, message_type: MessageType, return_code: int) -> None:
+    request, client_address = await asyncio.get_running_loop().sock_recvfrom(ecu, MAX_DATAGRAM_BYTES)
+    header = replace(
+        SomeIpHeader.from_buffer(request),
+        length=SOMEIP_HEADER_AFTER_LENGTH_BYTES,
+        message_type=message_type.value,
+        return_code=return_code,
+    )
+    ecu.sendto(header.to_buffer(), client_address)
 
 
 async def receive_open_event(loopback_sd: LoopbackSd) -> None:

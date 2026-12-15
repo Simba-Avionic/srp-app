@@ -8,7 +8,9 @@ from typing import Any
 from loguru import logger
 from someipy import (
     EventGroup,
+    MessageType,
     MethodResult,
+    ReturnCode,
     ServiceBuilder,
     SomeIpMessage,
     TransportLayerProtocol,
@@ -29,12 +31,24 @@ CLIENT_NOT_STARTED = "client_not_started"
 SOMEIPY_NOT_FOUND = "not found yet"
 # SOME/IP SD sends StopOfferService as an OfferService entry with TTL 0.
 STOP_OFFER_TTL = 0
+REPLY_TYPES = frozenset({MessageType.RESPONSE.value, MessageType.ERROR.value})
+SOMEIPY_RETURN_CODES = frozenset(code.value for code in ReturnCode)
 
 
 class EcuOfflineError(RuntimeError):
     def __init__(self, message: str, reason: str | None = None):
         super().__init__(message)
         self.reason = reason
+
+
+@dataclasses.dataclass(frozen=True)
+class ApplicationReturnCode:
+    # Stands in for someipy's ReturnCode, which only knows the generic codes 0x00-0x0A.
+    value: int
+
+    @property
+    def name(self) -> str:
+        return f"0x{self.value:02X}"
 
 
 class ServiceClient:
@@ -154,6 +168,7 @@ class ServiceClient:
             sd_sender=service_discovery,
             protocol=TransportLayerProtocol.UDP,
         )
+        self._instance._someip_endpoint.set_someip_callback(self._on_message)
         if self.spec.eventgroup_id is not None:
             self._instance.register_callback(self._on_event)
             self._instance.subscribe_eventgroup(self.spec.eventgroup_id)
@@ -200,6 +215,27 @@ class ServiceClient:
             for stop_offer, offers_stored in self._stopped_offers.items()
             if stop_offer in stored or not offers_stored.done()
         }
+
+    def _on_message(self, message: SomeIpMessage, address: tuple[str, int]) -> None:
+        header = message.header
+        if header.message_type in REPLY_TYPES and header.return_code not in SOMEIPY_RETURN_CODES:
+            self._resolve_call(message)
+            return
+        self._instance.someip_message_received(message, address)
+
+    def _resolve_call(self, message: SomeIpMessage) -> None:
+        # The pinned someipy raises ValueError on a return code it does not know (such as an ECU's own 0x20-0x5E)
+        # and drops the reply, so the operator saw "sent, not confirmed" after 10 s instead of the ECU's answer.
+        # Mirrors someipy's someip_message_received; tests/unit/test_service_client.py runs it against the pinned version.
+        header = message.header
+        call_future = self._instance._method_call_futures.get(header.session_id)
+        if call_future is None or call_future.done() or header.client_id != self._instance._client_id:
+            return
+        result = MethodResult()
+        result.message_type = MessageType(header.message_type)
+        result.return_code = ApplicationReturnCode(header.return_code)
+        result.payload = message.payload
+        call_future.set_result(result)
 
     def _on_event(self, message: SomeIpMessage) -> None:
         event = self._events_by_id.get(message.header.method_id)
