@@ -4,6 +4,7 @@ import importlib
 import logging
 from collections.abc import Iterator
 from types import ModuleType
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +13,12 @@ from loguru import logger
 pytestmark = pytest.mark.unit
 
 DEEP_NESTING = 40_000
+SID = "browser"
+REQUEST = "Requesting event data"
+
+
+def make_tagged_value(service_slug: str) -> Any:
+    return lambda event_slug: f"{service_slug}.{event_slug}"
 
 
 @pytest.fixture(scope="module")
@@ -45,6 +52,33 @@ def test_should_answer_422_when_the_json_body_nests_far_too_deeply(app_module: M
 
     # then
     assert (response.status_code, response.json()) == expected
+
+
+async def test_should_answer_every_live_event_with_its_own_value_when_a_browser_polls_it(
+    app_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+):
+    # given
+    emitted: list[tuple[str, str, Any]] = []
+
+    async def capture_emit(event: str, data: Any, to: str, namespace: str) -> None:
+        emitted.append((namespace, event, data))
+
+    monkeypatch.setattr(app_module.sio, "emit", capture_emit)
+    for client in app_module.clients:
+        monkeypatch.setattr(client, "value", make_tagged_value(client.spec.slug))
+    expected = [
+        (f"/{client.spec.slug}", event.slug, {"event_name": event.slug, "response": f"{client.spec.slug}.{event.slug}"})
+        for client in app_module.clients
+        for event in client.spec.events
+    ]
+
+    # when
+    for client in app_module.clients:
+        for event in client.spec.events:
+            await app_module.sio.handlers[f"/{client.spec.slug}"][event.slug](SID, REQUEST)
+
+    # then
+    assert emitted == expected
 
 
 def test_should_keep_the_traceback_when_a_stdlib_logger_logs_an_exception(

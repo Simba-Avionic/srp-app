@@ -36,6 +36,7 @@ pytestmark = pytest.mark.unit
 
 METHOD = MethodSpec(name="SetValve", slug="setvalve", id=1, in_type="uint8", out_type="bool", control="text", confirm=False, options=())
 EVENT = EventSpec(name="ValveEvent", slug="valveevent", id=0x8001, type="uint8", divisor=None, unit=None, smoothing=None)
+SCALED_EVENT = EventSpec(name="TempEvent", slug="tempevent", id=0x8002, type="int16", divisor=10, unit="°C", smoothing=None)
 SERVICE = ServiceSpec(
     name="ServoService",
     slug="servoservice",
@@ -44,7 +45,7 @@ SERVICE = ServiceSpec(
     client_port=10320,
     eventgroup_id=0x8001,
     methods=(METHOD,),
-    events=(EVENT,),
+    events=(EVENT, SCALED_EVENT),
 )
 OPEN = 1
 CLOSE = 0
@@ -149,8 +150,8 @@ class LoopbackSd:
         self.deliver(build_subscribe_eventgroup_ack_sd_header(ack, next(self.sessions), True))
 
 
-def make_event_message(payload: bytes) -> SimpleNamespace:
-    return SimpleNamespace(header=SimpleNamespace(method_id=EVENT.id), payload=payload)
+def make_event_message(payload: bytes, event: EventSpec = EVENT) -> SimpleNamespace:
+    return SimpleNamespace(header=SimpleNamespace(method_id=event.id), payload=payload)
 
 
 @pytest.fixture
@@ -274,6 +275,31 @@ async def test_should_forget_the_last_value_when_an_event_does_not_decode(runnin
 
     # then
     assert client.value(EVENT.slug) == expected
+
+
+async def test_should_serve_the_raw_value_divided_by_the_divisor_when_the_event_has_one(running: tuple[ServiceClient, FakeInstance]):
+    # given
+    client, instance = running
+    expected = -15.5
+
+    # when
+    instance.on_event(make_event_message(Codec({}).encode(SCALED_EVENT.type, -155), SCALED_EVENT))
+
+    # then
+    assert client.value(SCALED_EVENT.slug) == expected
+
+
+async def test_should_serve_each_event_its_own_value_when_a_service_sends_several_events(running: tuple[ServiceClient, FakeInstance]):
+    # given
+    client, instance = running
+    expected = {EVENT.slug: 7, SCALED_EVENT.slug: 23.4}
+
+    # when
+    instance.on_event(make_event_message(Codec({}).encode(EVENT.type, 7)))
+    instance.on_event(make_event_message(Codec({}).encode(SCALED_EVENT.type, 234), SCALED_EVENT))
+
+    # then
+    assert {event.slug: client.value(event.slug) for event in SERVICE.events} == expected
 
 
 async def test_should_refuse_the_command_at_once_when_the_client_did_not_start(monkeypatch: pytest.MonkeyPatch):
