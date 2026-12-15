@@ -71,16 +71,18 @@ METHOD_ARGUMENTS: dict[str, Any] = {
     "float32": 1.5,
     "float64": 1.5,
 }
+# One value per type, and the 64-bit values do not fit in 32 bits: the golden records values, not
+# types, so a retyped event (uint32 -> uint64 changes the payload from 4 to 8 bytes) must change them.
 EVENT_BASE_VALUES: dict[str, Any] = {
     "bool": True,
     "uint8": 3,
     "uint16": 300,
     "uint32": 70000,
-    "uint64": 70000,
+    "uint64": 5_000_000_000,
     "int8": -5,
     "int16": -123,
     "int32": -70000,
-    "int64": -70000,
+    "int64": -5_000_000_000,
     "float32": 1.5,
     "float64": 2.25,
 }
