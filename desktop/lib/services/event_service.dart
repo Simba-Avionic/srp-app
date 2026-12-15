@@ -26,9 +26,6 @@ class EventService {
   })  : _socketFactory = socketFactory ?? ((uri, opts) => io.io(uri, opts)),
         _pollInterval = pollInterval;
 
-  @visibleForTesting
-  int get pollGeneration => _pollGeneration;
-
   void initializeSocket(String namespace, String event) {
     if (_disposed) {
       return;
