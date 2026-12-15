@@ -9,12 +9,16 @@ import yaml
 
 pytestmark = pytest.mark.unit
 
-WORKFLOWS_DIR = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
+DESKTOP_DOCKERFILE = REPO_ROOT / "desktop" / "Dockerfile"
 CI_WORKFLOW = "ci.yml"
 RELEASE_WORKFLOW = "release-docker.yml"
 CI_JOB = "ci"
 # A job `if:` that calls one of these replaces the implicit success(), so the job can run after its needs failed.
 STATUS_FUNCTION = re.compile(r"\b(?:success|failure|always|cancelled)\s*\(")
+DOCKER_BUILD_FILE = re.compile(r"\bdocker (?:buildx )?build\b.*?(?:--file|-f)[ =](\S+)")
+DOCKER_PUSH_OR_LOGIN = re.compile(r"\bdocker (?:push|login)\b|--push\b|docker/login-action|docker/build-push-action")
 
 
 def load_workflow(name: str) -> dict[str, Any]:
@@ -50,3 +54,35 @@ def test_should_push_images_only_after_ci_passes_when_a_release_tag_is_pushed():
 
     # then
     assert gate == expected
+
+
+def test_should_build_the_desktop_image_with_the_flutter_version_and_lockfile_ci_tests_when_reading_the_dockerfile():
+    # given
+    flutter_version = load_workflow(CI_WORKFLOW)["env"]["FLUTTER_VERSION"]
+    required_lines = {f"ARG FLUTTER_VERSION={flutter_version}", "RUN flutter pub get --enforce-lockfile"}
+    expected: set[str] = set()
+
+    # when
+    missing = required_lines - set(DESKTOP_DOCKERFILE.read_text(encoding="utf-8").splitlines())
+
+    # then
+    assert missing == expected
+
+
+def test_should_build_both_images_without_pushing_in_a_job_that_always_runs_when_ci_runs():
+    # given
+    ci_jobs = load_workflow(CI_WORKFLOW)["jobs"]
+    expected = {"proxy/Dockerfile", "desktop/Dockerfile"}
+
+    # when
+    built_dockerfiles = set()
+    for job in ci_jobs.values():
+        steps = job.get("steps", [])
+        if "if" in job or "continue-on-error" in job or any(DOCKER_PUSH_OR_LOGIN.search(str(step)) for step in steps):
+            continue
+        for step in steps:
+            if "if" not in step and "continue-on-error" not in step:
+                built_dockerfiles.update(DOCKER_BUILD_FILE.findall(step.get("run", "")))
+
+    # then
+    assert built_dockerfiles == expected

@@ -1,9 +1,25 @@
-FROM ghcr.io/cirruslabs/flutter:stable AS build
+# The web bundle is the same on every platform, so build it once on the build host instead of under QEMU.
+FROM --platform=$BUILDPLATFORM debian:trixie-slim AS build
+
+# Keep in step with FLUTTER_VERSION in .github/workflows/ci.yml, which tests this SDK and resolved pubspec.lock.
+ARG FLUTTER_VERSION=3.47.2
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    unzip \
+    xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git /opt/flutter
+ENV PATH="/opt/flutter/bin:${PATH}"
+RUN flutter config --no-analytics && flutter --version
 
 WORKDIR /app/desktop
 
 COPY desktop/pubspec.yaml desktop/pubspec.lock ./
-RUN flutter pub get
+RUN flutter pub get --enforce-lockfile
 
 COPY desktop/ ./
 RUN flutter build web --release \

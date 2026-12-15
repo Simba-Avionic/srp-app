@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Pinned: newer stable deprecates package:flutter/material.dart, which needs a migration.
+  # desktop/Dockerfile must build with the same version; tests/unit/test_ci_workflows.py checks it.
+  FLUTTER_VERSION: 3.47.2
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -165,8 +170,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          # Pinned: newer stable deprecates package:flutter/material.dart, which needs a migration.
-          flutter-version: 3.47.2
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: Install Flutter packages
@@ -250,6 +254,20 @@ jobs:
             -v "$PWD/desktop/docker-entrypoint.sh:/docker-entrypoint.sh:ro" \
             nginx:1.27-alpine \
             nginx -t
+
+  docker-build:
+    name: Docker image build (proxy & desktop, no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout srp-app
+        uses: actions/checkout@v4
+
+      - name: Build proxy image
+        run: docker build --file proxy/Dockerfile --tag srp-app-proxy:ci .
+
+      - name: Build desktop image
+        run: docker build --file desktop/Dockerfile --tag srp-app-desktop:ci .
 
   web-e2e-playwright:
     name: Playwright Chromium full-stack E2E
