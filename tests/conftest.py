@@ -251,7 +251,7 @@ def live_someip_stack(
     tmp_path_factory: pytest.TempPathFactory,
     srp_simulations_dir: Path,
 ) -> Iterator[LiveSomeIpStack]:
-    """Module-scoped loopback SOME/IP stack (all 17 simulated services + backend)."""
+    """Module-scoped loopback SOME/IP stack (every simulated service + backend)."""
     work_dir = tmp_path_factory.mktemp("live_someip_stack")
     with start_live_someip_stack(work_dir=work_dir) as stack:
         yield stack

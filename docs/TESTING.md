@@ -19,7 +19,7 @@ Ground-station verification guide for **SimLE Orzeł 7 (`srp-app`)**: the code g
                 /   Flutter Unit & \ Layer 3: Frontend Verification (desktop/test)
                /    Widget Tests    \ flutter analyze, widget rendering, formatting, auth
               /----------------------\
-             / 17-Service SOME/IP     \ Layer 2: Backend Integration, Safety & Wire Contract
+             / Live SOME/IP           \ Layer 2: Backend Integration, Safety & Wire Contract
             /  Integration, CSV &      \ (tests/integration, tests/contract) real UDP multicast SD,
            /   Failure-Mode Suite       \ REST RPC, Socket.IO, CSV durability, golden recordings
           /------------------------------\
@@ -86,7 +86,7 @@ make test-unit
 # (automatically runs `flutter pub get` when desktop/.dart_tool/package_config.json is absent)
 make test-flutter
 
-# Layer 2: Live 17-service SOME/IP integration, API, Socket.IO, CSV, safety, nginx
+# Layer 2: Live SOME/IP integration, API, Socket.IO, CSV, safety, nginx
 make test-integration
 
 # Build the release Flutter Web bundle for E2E (same flags as desktop/Dockerfile)

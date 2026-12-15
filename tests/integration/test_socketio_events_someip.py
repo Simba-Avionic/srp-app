@@ -1,8 +1,8 @@
-"""Full 17-service SOME/IP -> Proxy -> Socket.IO telemetry integration tests.
+"""SOME/IP -> Proxy -> Socket.IO telemetry integration tests for every manifest service.
 
 Launches a real ``srp-simulations`` (127.0.0.2) + ``srp-app`` (127.0.0.1)
-stack covering EVERY one of the 17 SOME/IP services, connects real
-``socketio.AsyncClient`` instances to all 17 namespaces, and verifies:
+stack covering every SOME/IP service in the manifest, connects real
+``socketio.AsyncClient`` instances to every namespace, and verifies:
 - ``connected`` greeting emitted on connect for every namespace
 - Request/response polling contract (``emit(event, 'Requesting event data')``)
 - Exact raw-to-SI scaling (temperatures ``/10.0``, including negative values; pressures ``/100.0``)
@@ -31,8 +31,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.someip]
 
 ALL_NAMESPACES: tuple[str, ...] = manifest_helpers.namespaces()
 
-# Deterministic scenario emitting telemetry for ALL 17 services every ~1.2s (loop=True).
-RICH_17_SERVICE_SCENARIO: dict[str, list[dict[str, Any]]] = {
+# Deterministic scenario repeating every ~1.2s (loop=True); a new service needs an entry here.
+HAND_WRITTEN_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
     "EngineService": [
         {"event": "CurrentMode", "value": 2, "seconds_after_start": 0.2},
     ],
@@ -308,21 +308,21 @@ def telemetry_stack(
     tmp_path_factory: pytest.TempPathFactory,
     srp_simulations_dir: Any,
 ) -> Iterator[LiveSomeIpStack]:
-    """Class-scoped live SOME/IP stack playing the full 17-service telemetry scenario."""
-    work_dir = tmp_path_factory.mktemp("telemetry_17_stack")
+    """Class-scoped live SOME/IP stack playing the telemetry scenario."""
+    work_dir = tmp_path_factory.mktemp("telemetry_stack")
     with start_live_someip_stack(
-        scenario=RICH_17_SERVICE_SCENARIO,
+        scenario=HAND_WRITTEN_TELEMETRY_SCENARIO,
         loop=True,
         work_dir=work_dir,
     ) as stack:
         yield stack
 
 
-class TestTelemetry17Services:
-    """Full 17-service telemetry, scaling, struct, multi-client, and disconnect tests."""
+class TestTelemetry:
+    """Telemetry, scaling, struct, multi-client, and disconnect tests."""
 
-    async def test_connect_to_all_17_namespaces_emits_connected_greeting(self, telemetry_stack: LiveSomeIpStack) -> None:
-        """Connecting a single AsyncClient to all 17 namespaces emits 'connected' on every one."""
+    async def test_connect_to_every_namespace_emits_connected_greeting(self, telemetry_stack: LiveSomeIpStack) -> None:
+        """Connecting a single AsyncClient to every namespace emits 'connected' on every one."""
         client = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
         greetings: dict[str, Any] = {}
         server_errors: list[tuple[str, Any]] = []

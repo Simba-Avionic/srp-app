@@ -177,7 +177,7 @@ class SrpSimulatorProcess:
 
     IMPORTANT: Subprocess stdout/stderr is always redirected to a log file on disk
     (never ``subprocess.PIPE``) to prevent 64KB pipe buffer deadlocks when ``someipy``
-    emits high-volume warnings across 17 services.
+    emits high-volume warnings across every service.
     """
 
     def __init__(

@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   python-unit:
-    name: Python unit & wire contracts
+    name: Python unit tests & generated-file check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -77,7 +77,7 @@ jobs:
         run: make type-check
 
   python-someip-integration:
-    name: SOME/IP 17-service integration, safety & wire contract
+    name: SOME/IP integration, safety & wire contract
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
