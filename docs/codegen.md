@@ -203,6 +203,9 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
 - Events show the last value divided by nothing (the backend scales), then `unit` if set, with a
   `smoothing`-sample moving average if set. Scalars are rounded to two decimals; struct fields are shown as
   received, unrounded (a GPS coordinate rounded to two decimals is off by about a kilometre).
+- The backend forgets every event value of an ECU that stops offering its service (a StopOffer, or no offer
+  within the SD TTL), so the UI shows `-` and the CSV an empty cell instead of the last value as if live.
+  A StopOffer clears the values at once, even if a new offer follows directly.
 - Stable identifiers (tests depend on them): keys `service-card-<Service>`,
   `method-<Service>-<Method>`, `btn-<Service>-<Method>-<suffix>` where suffix is `send` or the
   option label lowercased with spaces as `-`, `input-…`, `result-…`, `event-<Service>-<Event>`,

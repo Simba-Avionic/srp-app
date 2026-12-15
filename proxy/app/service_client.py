@@ -22,6 +22,7 @@ from proxy.app.settings import INTERFACE_IP
 INSTANCE_ID = 1
 SUBSCRIPTION_TTL_S = 5
 FIND_POLL_INTERVAL_S = 0.1
+OFFLINE_CHECK_INTERVAL_S = 0.1
 SERVICE_FIND_TIMEOUT_S = 2.5
 CLIENT_NOT_STARTED = "client_not_started"
 # someipy has no exception class for this; call_method raises it before building or sending the message.
@@ -51,6 +52,7 @@ class ServiceClient:
         self._stopped_offers: dict[Any, asyncio.Future[None]] = {}
 
     def value(self, event_slug: str) -> Any:
+        self._forget_values_while_offline()
         return self._values[event_slug]
 
     async def call(self, method: MethodSpec, value: Any) -> MethodResult:
@@ -67,7 +69,10 @@ class ServiceClient:
     async def run(self, service_discovery: Any) -> None:
         try:
             await self._start(service_discovery)
-            await asyncio.Future()
+            # Also when nobody reads the values: an on-change event must not show its pre-outage value after the ECU returns.
+            while True:
+                await asyncio.sleep(OFFLINE_CHECK_INTERVAL_S)
+                self._forget_values_while_offline()
         except asyncio.CancelledError:
             logger.info("{}: shutting down", self.spec.name)
         except Exception as error:
@@ -117,6 +122,18 @@ class ServiceClient:
         if self._stopped_offer_stored():
             raise EcuOfflineError(_went_offline(self.spec))
         return await self._instance.call_method(method_id, payload)
+
+    def _online(self) -> bool:
+        # someipy's service_found also counts a stopped offer that is still stored. An ECU that restarted on another port
+        # has its new offer stored next to the stopped one and sends events, so any offer that was not stopped counts.
+        return bool(self._instance) and any(
+            _as_stop_offer(stored.value) not in self._stopped_offers for stored in self._instance._offered_services.values
+        )
+
+    def _forget_values_while_offline(self) -> None:
+        # An ECU that stopped offering (StopOffer or SD TTL lapsed) sends nothing, so its last values would look live.
+        if not self._online():
+            self._values = dict.fromkeys(self._values)
 
     def _raise_if_not_started(self) -> None:
         if self._start_error is not None:
@@ -171,6 +188,8 @@ class ServiceClient:
         self._stopped_offers[offered_service] = offers_stored
         if (offered_service.service_id, offered_service.instance_id) == (self.spec.id, INSTANCE_ID):
             logger.warning("{} (0x{:04x}): ECU stopped offering the service", self.spec.name, self.spec.id)
+        # At once: if the ECU offers again before the next check in run, that check finds it online and keeps the old values.
+        self._forget_values_while_offline()
         self._instance.handle_stop_offer_service(offered_service)
 
     def _forget_unneeded_stop_offers(self) -> None:

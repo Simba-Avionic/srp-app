@@ -945,20 +945,6 @@ def disconnected_ecu_backend(
 class TestEcuDisconnectStaleTelemetry:
     """Mid-run ECU disconnect and stale telemetry detection beyond SOME/IP SD TTL."""
 
-    async def test_disconnected_ecu_currently_returns_stale_value_without_metadata(
-        self, disconnected_ecu_backend: tuple[SrpBackendProcess, dict[str, Any]]
-    ) -> None:
-        """Characterizes current behavior: backend serves stale mode=2 with no freshness metadata."""
-        _backend, payload = disconnected_ecu_backend
-        assert payload == {"event_name": "currentmode", "response": 2}
-        for freshness_key in ("stale", "timestamp", "age_ms", "updated_at", "connected"):
-            assert freshness_key not in payload
-
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN SAFETY BUG: no stale-telemetry/disconnect detection",
-    )
     async def test_disconnected_ecu_should_detect_stale_telemetry(
         self, disconnected_ecu_backend: tuple[SrpBackendProcess, dict[str, Any]]
     ) -> None:

@@ -50,6 +50,8 @@ SERVICE = ServiceSpec(
 OPEN = 1
 CLOSE = 0
 SHORT_TIMEOUT_S = 0.2
+# Longer than service_client.OFFLINE_CHECK_INTERVAL_S.
+OUTAGE_S = 0.3
 LOOPBACK = "127.0.0.1"
 SD_MULTICAST_GROUP = "224.224.224.245"
 OFFER_TTL_S = 30
@@ -87,14 +89,24 @@ class StoreFailingOnBusyLoop(StoreWithTimeout):
 
 class FakeInstance:
     def __init__(self) -> None:
-        self.found = False
         self.offer_stopped = False
         self.sent: list[bytes] = []
         self.on_event: Callable[[Any], None] | None = None
         self._offered_services = StoreFailingOnBusyLoop()
 
+    @property
+    def found(self) -> bool:
+        return bool(self._offered_services.values)
+
+    @found.setter
+    def found(self, found: bool) -> None:
+        offer = SdService(
+            SERVICE.id, 1, SERVICE.major_version, 0, OFFER_TTL_S, (IPv4Address(LOOPBACK), OTHER_ECU_PORT), TransportLayerProtocol.UDP
+        )
+        self._offered_services.values = {StoreWithTimeout.ObjectWithTtlWrapper(offer)} if found else set()
+
     def service_found(self) -> bool:
-        return self.found or bool(self._offered_services.values)
+        return self.found
 
     async def call_method(self, method_id: int, payload: bytes) -> None:
         if self.offer_stopped:
@@ -267,6 +279,7 @@ async def test_should_never_send_the_command_when_the_ecu_appears_after_the_time
 async def test_should_forget_the_last_value_when_an_event_does_not_decode(running: tuple[ServiceClient, FakeInstance]):
     # given
     client, instance = running
+    instance.found = True
     instance.on_event(make_event_message(b"\x07"))
     expected = None
 
@@ -280,6 +293,7 @@ async def test_should_forget_the_last_value_when_an_event_does_not_decode(runnin
 async def test_should_serve_the_raw_value_divided_by_the_divisor_when_the_event_has_one(running: tuple[ServiceClient, FakeInstance]):
     # given
     client, instance = running
+    instance.found = True
     expected = -15.5
 
     # when
@@ -292,6 +306,7 @@ async def test_should_serve_the_raw_value_divided_by_the_divisor_when_the_event_
 async def test_should_serve_each_event_its_own_value_when_a_service_sends_several_events(running: tuple[ServiceClient, FakeInstance]):
     # given
     client, instance = running
+    instance.found = True
     expected = {EVENT.slug: 7, SCALED_EVENT.slug: 23.4}
 
     # when
@@ -300,6 +315,38 @@ async def test_should_serve_each_event_its_own_value_when_a_service_sends_severa
 
     # then
     assert {event.slug: client.value(event.slug) for event in SERVICE.events} == expected
+
+
+async def test_should_forget_the_last_value_when_the_ecu_stops_being_offered(running: tuple[ServiceClient, FakeInstance]):
+    # given
+    client, instance = running
+    instance.found = True
+    instance.on_event(make_event_message(b"\x07"))
+    expected = None
+
+    # when
+    instance.found = False
+
+    # then
+    assert client.value(EVENT.slug) == expected
+
+
+async def test_should_not_show_the_old_value_again_when_the_ecu_returns_before_its_next_event(
+    running: tuple[ServiceClient, FakeInstance],
+):
+    # given
+    client, instance = running
+    instance.found = True
+    instance.on_event(make_event_message(b"\x07"))
+    expected = None
+
+    # when
+    instance.found = False
+    await asyncio.sleep(OUTAGE_S)
+    instance.found = True
+
+    # then
+    assert client.value(EVENT.slug) == expected
 
 
 async def test_should_refuse_the_command_at_once_when_the_client_did_not_start(monkeypatch: pytest.MonkeyPatch):
@@ -529,6 +576,56 @@ async def test_should_take_event_values_again_when_the_ecu_offers_the_service_ag
     assert loopback_sd.client.value(EVENT.slug) == expected
 
 
+async def test_should_forget_the_last_value_when_the_ecu_sends_a_stop_offer(loopback_sd: LoopbackSd):
+    # given
+    await receive_open_event(loopback_sd)
+    expected = (OPEN, None)
+
+    # when
+    value_before = loopback_sd.client.value(EVENT.slug)
+    loopback_sd.send_stop_offer(loopback_sd.offer())
+
+    # then
+    assert (value_before, loopback_sd.client.value(EVENT.slug)) == expected
+
+
+@pytest.mark.parametrize("new_port", [None, OTHER_ECU_PORT], ids=["same_port", "other_port"])
+async def test_should_not_show_the_old_value_again_when_a_new_offer_directly_follows_the_stop_offer(
+    loopback_sd: LoopbackSd, new_port: int | None
+):
+    # given
+    await receive_open_event(loopback_sd)
+    expected = (OPEN, None)
+
+    # when
+    value_before = loopback_sd.client.value(EVENT.slug)
+    loopback_sd.send_stop_offer(loopback_sd.offer())
+    loopback_sd.send_offer(loopback_sd.offer(port=new_port))
+    await asyncio.sleep(SD_SETTLE_S)
+
+    # then
+    assert (value_before, loopback_sd.client.value(EVENT.slug)) == expected
+
+
+async def test_should_serve_event_values_when_the_ecu_restarts_on_another_port_after_a_stop_offer(loopback_sd: LoopbackSd):
+    # given
+    loopback_sd.send_offer(loopback_sd.offer())
+    await asyncio.sleep(SD_SETTLE_S)
+    loopback_sd.send_stop_offer(loopback_sd.offer())
+    loopback_sd.send_offer(loopback_sd.offer(port=OTHER_ECU_PORT))
+    await asyncio.sleep(SD_SETTLE_S)
+    loopback_sd.send_subscribe_ack()
+    client_address = loopback_sd.client._instance._someip_endpoint._transport.get_extra_info("sockname")
+    expected = OPEN
+
+    # when
+    loopback_sd.ecu.sendto(make_notification(bytes([OPEN])), client_address)
+    await asyncio.sleep(OUTAGE_S)
+
+    # then
+    assert loopback_sd.client.value(EVENT.slug) == expected
+
+
 async def call_briefly(client: ServiceClient) -> None:
     await finish_briefly(asyncio.create_task(client.call(METHOD, OPEN)))
 
@@ -539,6 +636,15 @@ async def finish_briefly(call: asyncio.Task[Any]) -> None:
     call.cancel()
     with suppress(asyncio.CancelledError, EcuOfflineError):
         await call
+
+
+async def receive_open_event(loopback_sd: LoopbackSd) -> None:
+    loopback_sd.send_offer(loopback_sd.offer())
+    await asyncio.sleep(SD_SETTLE_S)
+    loopback_sd.send_subscribe_ack()
+    client_address = loopback_sd.client._instance._someip_endpoint._transport.get_extra_info("sockname")
+    loopback_sd.ecu.sendto(make_notification(bytes([OPEN])), client_address)
+    await asyncio.sleep(SD_SETTLE_S)
 
 
 def received_anything(udp_socket: socket.socket) -> bool:
