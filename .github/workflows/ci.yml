@@ -17,6 +17,8 @@ env:
   # Pinned: newer stable deprecates package:flutter/material.dart, which needs a migration.
   # desktop/Dockerfile must build with the same version; tests/unit/test_ci_workflows.py checks it.
   FLUTTER_VERSION: 3.47.2
+  # Pinned so a green run names the simulator it ran against; bump it on purpose when srp-simulations changes.
+  SRP_SIMULATIONS_REF: fa21a355ae4e3620b5876e6f518cc51a82bce41c
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -101,6 +103,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Simba-Avionic/srp-simulations
+          ref: ${{ env.SRP_SIMULATIONS_REF }}
           path: srp-simulations
 
       # srp-simulations reads ../system_definition; point it at the submodule so both sides use the pinned commit.
@@ -289,6 +292,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Simba-Avionic/srp-simulations
+          ref: ${{ env.SRP_SIMULATIONS_REF }}
           path: srp-simulations
 
       # srp-simulations reads ../system_definition; point it at the submodule so both sides use the pinned commit.
