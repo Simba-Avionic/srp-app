@@ -180,3 +180,32 @@ async def test_should_finish_the_write_in_flight_before_stop_returns_when_a_writ
 
     # then
     assert (tmp_path / "data.csv").exists() == expected
+
+
+async def test_should_keep_the_csv_lock_until_the_write_ends_when_the_writer_is_cancelled_twice(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # given
+    make_csv_dir(monkeypatch, tmp_path, None)
+    stalling = threading.Event()
+    written = threading.Event()
+
+    def append_row_that_stalls(row: list[str]) -> None:
+        stalling.set()
+        time.sleep(STALL_S)
+        written.set()
+
+    monkeypatch.setattr(router, "_append_row", append_row_that_stalls)
+    writer = asyncio.create_task(router.write_row_to_csv(ROW))
+    await asyncio.to_thread(stalling.wait, GATE_TIMEOUT_S)
+    expected = True
+
+    # when
+    writer.cancel()
+    await asyncio.sleep(0)
+    writer.cancel()
+    async with router.csv_lock:
+        written_before_lock = written.is_set()
+
+    # then
+    assert written_before_lock == expected

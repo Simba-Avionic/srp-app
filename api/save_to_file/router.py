@@ -72,14 +72,18 @@ async def write_row_to_csv(row: list[str]) -> None:
 
 
 async def _run_to_completion(function: Callable[..., None], *args: object) -> None:
-    # A thread cannot be cancelled. If the task is, keep csv_lock until the file write really ends,
-    # or a reset or a new recording would race a write that is still going.
+    # A thread cannot be cancelled. If the task is, even more than once, keep csv_lock until the file write
+    # really ends, or a reset or a new recording would race a write that is still going.
     write = asyncio.ensure_future(asyncio.to_thread(function, *args))
-    try:
-        await asyncio.shield(write)
-    except asyncio.CancelledError:
-        await write
-        raise
+    cancelled = False
+    while not write.done():
+        try:
+            await asyncio.shield(write)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled and write.exception() is None:
+        raise asyncio.CancelledError
+    write.result()
 
 
 def _append_row(row: list[str]) -> None:
