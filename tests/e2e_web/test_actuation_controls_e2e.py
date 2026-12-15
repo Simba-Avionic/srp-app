@@ -23,6 +23,7 @@ from tests.e2e_web.conftest import (
     login_as_admin,
     method_input,
     service_action_button,
+    type_into_text_box,
 )
 
 pytestmark = [
@@ -36,6 +37,19 @@ TEXT_CONTROL_SAMPLE = "1"
 CONFIRM_DIALOG_TITLE = "Confirm command"
 RPC_CALL_LINE = re.compile(r"^.*\bcalled from\b.*$", re.MULTILINE)
 NO_REQUEST_WAIT_MS = 1_000
+# Starts every frame main.dart.js asks for this late, as on a loaded CI runner, so Flutter takes a focused text box
+# over late. Playwright's own waits are not slowed down.
+LATE_FLUTTER_FRAME_MS = 100
+LATE_FLUTTER_FRAMES_JS = f"""
+(() => {{
+  const requestFrame = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => {{
+    if (!new Error().stack.includes('main.dart.js')) return requestFrame(callback);
+    setTimeout(() => requestFrame(callback), {LATE_FLUTTER_FRAME_MS});
+    return 0;
+  }};
+}})();
+"""
 
 # Written out, not read from the manifest, so dropping a confirm from srp_app.json fails this suite.
 CONFIRMED_COMMANDS: frozenset[tuple[str, str, str]] = frozenset(
@@ -116,20 +130,11 @@ ALL_ACTUATION_CASES: list[ActuationActionCase] = _build_actuation_cases()
 SERVICES_WITH_METHODS: list[str] = list(dict.fromkeys(case.service_name for case in ALL_ACTUATION_CASES))
 
 
-FLUTTER_EDITOR_FOCUSED_JS = "() => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)"
-FLUTTER_EDITOR_VALUE_JS = "(expected) => document.activeElement?.value === expected"
-
-
 def _prepare_click(page: Page, case: ActuationActionCase) -> Locator:
     if case.control == "text":
         text_box = method_input(page, case.service_name, case.method_name)
         text_box.scroll_into_view_if_needed(timeout=10_000)
-        # Flutter web ignores a DOM value set by fill(); it only sees real key events.
-        # Keys typed before Flutter has created its editing <input> are lost, so wait for it first.
-        text_box.click()
-        page.wait_for_function(FLUTTER_EDITOR_FOCUSED_JS, timeout=10_000)
-        page.keyboard.type(case.sim_arg)
-        page.wait_for_function(FLUTTER_EDITOR_VALUE_JS, arg=case.sim_arg, timeout=10_000)
+        type_into_text_box(page, text_box, case.sim_arg)
     button = service_action_button(page, case.service_name, case.method_name, case.button_semantic_suffix)
     button.scroll_into_view_if_needed(timeout=10_000)
     expect(button).to_be_visible(timeout=10_000)
@@ -254,6 +259,27 @@ def test_should_name_the_command_and_send_nothing_when_the_confirm_dialog_is_can
 
     # then
     assert observed == expected
+
+
+def test_should_name_the_typed_text_in_the_confirm_dialog_when_flutter_takes_over_the_text_box_late_e2e(
+    e2e_stack: FullE2EStack,
+    page: Page,
+) -> None:
+    # given
+    case = next(case for case in ALL_ACTUATION_CASES if case.control == "text" and case.confirm)
+    page.add_init_script(LATE_FLUTTER_FRAMES_JS)
+    login_as_admin(page, e2e_stack.base_url)
+    dialog_messages = page.get_by_text(re.compile(rf"^Send .* {case.service_name} {case.method_name}\?$"))
+    expected = [case.expected_confirm_body]
+
+    # when
+    _prepare_click(page, case).click()
+    page.get_by_text(CONFIRM_DIALOG_TITLE, exact=True).wait_for(state="visible", timeout=10_000)
+    shown = dialog_messages.all_inner_texts()
+    confirm_dialog_button(page, CONFIRM_CANCEL_LABEL).click()
+
+    # then
+    assert shown == expected
 
 
 def test_should_find_every_confirmed_command_when_building_the_cases() -> None:

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +17,7 @@ import pytest
 from playwright.sync_api import (
     Browser,
     BrowserContext,
+    CDPSession,
     ConsoleMessage,
     Locator,
     Page,
@@ -50,6 +52,10 @@ UI_SERVICE_NAMES: tuple[str, ...] = tuple(service.name for service in UI_SERVICE
 SEND_SUFFIX = "SEND"
 CONFIRM_SEND_LABEL = "SEND"
 CONFIRM_CANCEL_LABEL = "CANCEL"
+
+TEXT_BOX_TAKEOVER_TIMEOUT_S = 10.0
+TEXT_BOX_TAKEOVER_POLL_MS = 20
+_FOCUSED_ELEMENT_OBJECT_GROUP = "focused-text-box"
 
 
 def method_button_suffixes(method: ManifestMethodSpec) -> tuple[str, ...]:
@@ -489,25 +495,48 @@ def expect_method_result(
 
 
 def enter_password_and_submit(page: Page, password: str) -> None:
-    """Type password reliably into Flutter Web's CanvasKit TextField and click Zaloguj.
-
-    Using DOM ``.focus()`` + ``.fill("")`` verified with ``to_have_value("")`` before
-    ``press_sequentially`` keeps Flutter's ``TextEditingController`` and DOM ``<input>``
-    100% synchronized without blind sleeps.
-    """
+    """Replace the text of the login page's password box with ``password`` and click Zaloguj."""
     password_input = page.get_by_role("textbox", name=re.compile(r"Hasło"))
     expect(password_input).to_be_visible(timeout=10_000)
-
-    for _attempt in range(3):
-        password_input.focus()
-        password_input.fill("")
-        expect(password_input).to_have_value("", timeout=5_000)
-        password_input.press_sequentially(password, delay=10)
-        if password_input.input_value() == password:
-            break
-
-    expect(password_input).to_have_value(password, timeout=5_000)
+    type_into_text_box(page, password_input, password)
     page.get_by_role("button", name="Zaloguj", exact=True).click()
+
+
+def type_into_text_box(page: Page, text_box: Locator, text: str) -> None:
+    """Replace the text of a Flutter text box with ``text``, typed as real key events.
+
+    Flutter web ignores a DOM value set by ``fill()``. Chromium focuses the ``<input>`` at once, but Flutter takes it
+    over only on its next frame: it writes its own text into the box and then starts listening for ``input`` events.
+    Keys typed before that are wiped, so neither focus nor the box's value says Flutter is ready.
+    """
+    # A click on a box that already has focus, like the autofocused password box, moves the focus to <flutter-view>.
+    text_box.focus()
+    expect(text_box).to_be_focused(timeout=10_000)
+    _wait_until_flutter_listens_to_focused_element(page)
+    page.keyboard.press("ControlOrMeta+A")
+    page.keyboard.type(text)
+    expect(text_box).to_have_value(text, timeout=10_000)
+
+
+def _wait_until_flutter_listens_to_focused_element(page: Page) -> None:
+    session = page.context.new_cdp_session(page)
+    deadline = time.monotonic() + TEXT_BOX_TAKEOVER_TIMEOUT_S
+    try:
+        while not _focused_element_listens_for_input(session):
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Flutter did not take over the focused text box within {TEXT_BOX_TAKEOVER_TIMEOUT_S} s")
+            page.wait_for_timeout(TEXT_BOX_TAKEOVER_POLL_MS)
+    finally:
+        session.detach()
+
+
+def _focused_element_listens_for_input(session: CDPSession) -> bool:
+    focused = session.send("Runtime.evaluate", {"expression": "document.activeElement", "objectGroup": _FOCUSED_ELEMENT_OBJECT_GROUP})
+    try:
+        listeners = session.send("DOMDebugger.getEventListeners", {"objectId": focused["result"]["objectId"]})["listeners"]
+    finally:
+        session.send("Runtime.releaseObjectGroup", {"objectGroup": _FOCUSED_ELEMENT_OBJECT_GROUP})
+    return any(listener["type"] == "input" for listener in listeners)
 
 
 def login_as_admin(
