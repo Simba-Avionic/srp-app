@@ -11,6 +11,7 @@ stack covering every SOME/IP service in the manifest, connects real
 - Scalar & strict boolean events (both ``True`` and ``False``)
 - Multi-client ``room=sid`` isolation, client disconnect/reconnect, and dynamic telemetry transitions
 - Definition-driven behaviour: EnvAppFc board temps / 10, SysStatType as float32, FcRadioService GSE events
+- Every manifest event, including one the hand-written scenario does not know yet, served its own scaled value
 """
 
 from __future__ import annotations
@@ -24,14 +25,20 @@ from typing import Any
 import pytest
 import socketio
 
+from codegen.definitions import BOOL, FLOAT_TYPES
+from codegen.model import EventSpec, ServiceSpec
 from tests import manifest_helpers
 from tests.conftest import LiveSomeIpStack, start_live_someip_stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.someip]
 
 ALL_NAMESPACES: tuple[str, ...] = manifest_helpers.namespaces()
+SCENARIO_START_S = 0.2
+# Small enough for every integer type; the offset keeps the events of one service apart.
+SAMPLE_INTEGER_BASE = 11
+SAMPLE_FLOAT_BASE = 1.5
 
-# Deterministic scenario repeating every ~1.2s (loop=True); a new service needs an entry here.
+# Deterministic scenario repeating every ~1.2s (loop=True); TELEMETRY_SCENARIO adds the events it lacks.
 HAND_WRITTEN_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
     "EngineService": [
         {"event": "CurrentMode", "value": 2, "seconds_after_start": 0.2},
@@ -177,6 +184,41 @@ HAND_WRITTEN_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
 }
 
 
+def _with_every_manifest_event(scenario: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    # A definition change can add an event before anyone writes a value for it; send it a generated one so it is still checked.
+    filled = {service_name: list(entries) for service_name, entries in scenario.items()}
+    for spec in manifest_helpers.services():
+        written = {entry["event"] for entry in filled.get(spec.name, [])}
+        for index, event in enumerate(spec.events):
+            if event.name not in written:
+                value = _sample_value(event.type, index)
+                filled.setdefault(spec.name, []).append({"event": event.name, "value": value, "seconds_after_start": SCENARIO_START_S})
+    return filled
+
+
+def _sample_value(type_name: str, index: int) -> Any:
+    fields = manifest_helpers.manifest().structs.get(type_name)
+    if fields is not None:
+        return {field: _sample_value(field_type, index + offset) for offset, (field, field_type) in enumerate(fields)}
+    if type_name == BOOL:
+        return index % 2 == 0
+    if type_name in FLOAT_TYPES:
+        return SAMPLE_FLOAT_BASE + index
+    return SAMPLE_INTEGER_BASE + index
+
+
+TELEMETRY_SCENARIO = _with_every_manifest_event(HAND_WRITTEN_TELEMETRY_SCENARIO)
+
+
+def _expected_response(spec: ServiceSpec, event: EventSpec) -> Any:
+    value = next(entry["value"] for entry in reversed(TELEMETRY_SCENARIO[spec.name]) if entry["event"] == event.name)
+    if isinstance(value, dict):
+        return [value[field] for field, _ in manifest_helpers.manifest().structs[event.type]]
+    if event.divisor is not None:
+        return value / event.divisor
+    return value
+
+
 def _check_stack_alive(stack: LiveSomeIpStack | None) -> None:
     if stack is None:
         return
@@ -311,7 +353,7 @@ def telemetry_stack(
     """Class-scoped live SOME/IP stack playing the telemetry scenario."""
     work_dir = tmp_path_factory.mktemp("telemetry_stack")
     with start_live_someip_stack(
-        scenario=HAND_WRITTEN_TELEMETRY_SCENARIO,
+        scenario=TELEMETRY_SCENARIO,
         loop=True,
         work_dir=work_dir,
     ) as stack:
@@ -365,6 +407,25 @@ class TestTelemetry:
             assert isinstance(payload, dict), f"Unexpected greeting on {ns}: {payload!r}"
             assert "message" in payload
             assert ns.lstrip("/") in payload["message"].lower()
+
+    async def test_should_serve_every_manifest_event_its_own_scaled_value_when_the_ecu_sends_it(
+        self, telemetry_stack: LiveSomeIpStack
+    ) -> None:
+        # given
+        with_events = [spec for spec in manifest_helpers.services() if spec.events]
+        expected = {(spec.slug, event.slug): _expected_response(spec, event) for spec in with_events for event in spec.events}
+
+        # when
+        served: dict[tuple[str, str], Any] = {}
+        for spec in with_events:
+            event_slugs = [event.slug for event in spec.events]
+            results = await _poll_multiple_events_in_namespace(
+                telemetry_stack.base_url, f"/{spec.slug}", event_slugs, stack=telemetry_stack
+            )
+            served.update({(spec.slug, slug): payload["response"] for slug, payload in results.items()})
+
+        # then
+        assert served == expected
 
     async def test_envapp_exact_raw_to_si_scaling(self, telemetry_stack: LiveSomeIpStack) -> None:
         """Verify EnvApp temperatures (/10.0 including negative) and pressures (/100.0)."""
