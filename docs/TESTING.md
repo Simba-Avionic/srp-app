@@ -125,7 +125,7 @@ python -m tests.contract.record
 git submodule update --init system_definition
 ```
 
-The integration and E2E suites run the SimBa board simulator (`Simba-Avionic/srp-simulations`) when a checkout is found, and otherwise a built-in simulator driven by `system_definition`. The contract suite always uses the built-in simulator. `srp-simulations` reads `../system_definition`, so place it next to this repository and link the submodule beside it:
+The integration and E2E suites run the SimBa board simulator (`Simba-Avionic/srp-simulations`) when a checkout is found, and otherwise a built-in simulator driven by `system_definition`. With `CI=true` they refuse to fall back and fail unless `SRP_USE_BUILTIN_SIMULATOR=1` asks for the built-in one. The contract suite always uses the built-in simulator. `srp-simulations` reads `../system_definition`, so place it next to this repository and link the submodule beside it:
 
 ```text
 <workspace-parent>/

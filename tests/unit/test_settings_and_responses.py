@@ -24,6 +24,7 @@ SETTINGS_ENV_VARS = ("INTERFACE_IP", "SD_PORT", "MULTICAST_GROUP")
 LOG_LINE_OFFERED = "2026-01-01 | INFO | {name} (id {service_id}) offered at 127.0.0.2:{port}\n"
 WHERE = "EngineService.SetMode"
 LOG_LINE_SD = "2026-01-01 | INFO | SD on 127.0.0.2:30490, multicast 224.224.224.245\n"
+SCHEMA_DRIVEN_SIMULATOR_MODULES = ("main.py", "boards.py")
 
 
 @pytest.fixture
@@ -46,7 +47,8 @@ def make_response_body(response: JSONResponse) -> tuple[int, dict[str, object]]:
 def make_simulator(tmp_path: Path, services: list[str]) -> simulator_harness.SrpSimulatorProcess:
     sim_dir = tmp_path / "sim"
     (sim_dir / "app").mkdir(parents=True)
-    (sim_dir / "app" / "main.py").write_text("", encoding="utf-8")
+    for module in SCHEMA_DRIVEN_SIMULATOR_MODULES:
+        (sim_dir / "app" / module).write_text("", encoding="utf-8")
     return simulator_harness.SrpSimulatorProcess(services=services, log_dir=tmp_path / "logs", sim_dir=sim_dir)
 
 
@@ -216,3 +218,23 @@ def test_should_read_only_new_log_lines_when_given_an_offset(tmp_path: Path):
 
     # then
     assert logs == expected
+
+
+def test_should_refuse_the_builtin_simulator_when_ci_has_no_schema_driven_srp_simulations(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    # given
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("SRP_USE_BUILTIN_SIMULATOR", raising=False)
+    outdated_sim_dir = tmp_path / "srp-simulations"
+    (outdated_sim_dir / "app").mkdir(parents=True)
+    (outdated_sim_dir / "app" / "main.py").write_text("", encoding="utf-8")
+    expected = (
+        f"CI=true needs the schema-driven srp-simulations (app/main.py and app/boards.py), but got {outdated_sim_dir}. "
+        "Point SRP_SIMULATIONS_DIR at a current checkout, or set SRP_USE_BUILTIN_SIMULATOR=1 to test against the built-in simulator."
+    )
+
+    # when
+    with pytest.raises(RuntimeError) as error:
+        simulator_harness.SrpSimulatorProcess(log_dir=tmp_path / "logs", sim_dir=outdated_sim_dir)
+
+    # then
+    assert str(error.value) == expected

@@ -209,6 +209,13 @@ class SrpSimulatorProcess:
             "yes",
         }
         self._use_builtin = force_builtin or not is_modern_srp_simulations(resolved_sim_dir)
+        # The built-in simulator is our own reading of system_definition; in CI it would hide a mismatch with the real one.
+        if self._use_builtin and not force_builtin and os.environ.get("CI", "").strip().lower() == "true":
+            raise RuntimeError(
+                "CI=true needs the schema-driven srp-simulations (app/main.py and app/boards.py), "
+                f"but got {resolved_sim_dir}. Point SRP_SIMULATIONS_DIR at a current checkout, "
+                "or set SRP_USE_BUILTIN_SIMULATOR=1 to test against the built-in simulator."
+            )
         if self._use_builtin:
             sys_def = find_system_definition_dir()
             if sys_def is None:
