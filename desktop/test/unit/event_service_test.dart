@@ -26,7 +26,6 @@ class _FakeSocket implements sio.Socket {
   bool connected = false;
 
   int connectCalls = 0;
-  int disconnectCalls = 0;
   int disposeCalls = 0;
   int clearListenersCalls = 0;
 
@@ -49,7 +48,6 @@ class _FakeSocket implements sio.Socket {
 
   @override
   sio.Socket disconnect() {
-    disconnectCalls++;
     final wasConnected = connected;
     connected = false;
     if (wasConnected) {
@@ -228,44 +226,6 @@ void main() {
       final countAtDispose = fakeSocket.emitted.length;
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(fakeSocket.emitted.length, countAtDispose);
-    });
-
-    test(
-        'disconnect() stops polling without permanently disposing, allowing reconnect via connect()',
-        () async {
-      late _FakeSocket fakeSocket;
-      final connectionStates = <bool>[];
-
-      final service = EventService(
-        pollInterval: const Duration(milliseconds: 15),
-        socketFactory: (uri, opts) {
-          fakeSocket = _FakeSocket();
-          return fakeSocket;
-        },
-      );
-
-      service.onConnectionStateChanged(connectionStates.add);
-      service.initializeSocket('servoservice', 'newoxidizermainvalveevent');
-      service.connect();
-
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      expect(fakeSocket.emitted, isNotEmpty);
-
-      // Disconnect stops polling cleanly
-      service.disconnect();
-      final countAfterDisconnect = fakeSocket.emitted.length;
-      await Future<void>.delayed(const Duration(milliseconds: 45));
-      expect(fakeSocket.emitted.length, countAfterDisconnect);
-
-      // Reconnecting resumes polling because disconnect() did NOT set _disposed
-      service.connect();
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      expect(fakeSocket.emitted.length, greaterThan(countAfterDisconnect));
-      expect(connectionStates, [true, false, true]);
-
-      service.dispose();
-      expect(fakeSocket.clearListenersCalls, 1);
-      expect(fakeSocket.disposeCalls, 1);
     });
 
     test('re-initializing socket disposes the previous socket cleanly', () {

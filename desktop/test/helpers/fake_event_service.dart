@@ -4,7 +4,6 @@ class FakeEventService extends EventService {
   String? initializedNamespace;
   String? initializedEvent;
   bool connected = false;
-  bool disconnected = false;
   bool disposed = false;
   int disposeCount = 0;
   void Function(dynamic)? _callback;
@@ -21,12 +20,6 @@ class FakeEventService extends EventService {
   @override
   void connect() {
     connected = true;
-  }
-
-  @override
-  void disconnect() {
-    disconnected = true;
-    connected = false;
   }
 
   @override
@@ -56,7 +49,6 @@ class FakeEventService extends EventService {
 
   void emitConnectionState(bool isConnected) {
     connected = isConnected;
-    disconnected = !isConnected;
     _connectionCallback?.call(isConnected);
   }
 

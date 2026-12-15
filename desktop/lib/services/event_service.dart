@@ -127,11 +127,6 @@ class EventService {
     }
   }
 
-  void disconnect() {
-    _pollGeneration++;
-    _socket?.disconnect();
-  }
-
   void dispose() {
     _disposed = true;
     _pollGeneration++;
