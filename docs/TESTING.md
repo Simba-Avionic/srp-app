@@ -50,7 +50,7 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
 
 ### One-time host setup (Linux / Raspberry Pi)
 
-1. Install Python 3.12+ development & test dependencies (`requirements.txt` and `requirements-dev.txt` both pin `someipy` to commit `095d168a0c3561da4648feffe5d3eecf8bcee581`, matching `srp-simulations`):
+1. Install Python 3.12+ development & test dependencies (`requirements-dev.txt` includes `requirements.txt`, which pins `someipy` to commit `095d168a0c3561da4648feffe5d3eecf8bcee581`, matching `srp-simulations`):
 
    ```bash
    python3 -m venv .venv

@@ -1,9 +1,5 @@
-# Runtime dependencies for Python 3.12+ (pinned to match requirements.txt and srp-simulations).
-someipy @ git+https://github.com/Simba-Avionic/someipy.git@095d168a0c3561da4648feffe5d3eecf8bcee581
-fastapi
-python-socketio
-uvicorn
-loguru
+# Runtime dependencies (requirements.txt pins someipy to the commit srp-simulations uses)
+-r requirements.txt
 
 # Test runner & async/timeout plugins
 pytest>=8.0
