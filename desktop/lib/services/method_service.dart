@@ -48,28 +48,22 @@ class MethodService {
   @visibleForTesting
   static http.Client? httpClient;
 
-  /// Optional client-side HTTP timeout, off by default: the backend itself answers
-  /// 503 (not sent) or 504 (sent, not confirmed) within a few seconds, and a
-  /// client-only timeout could not tell the operator which of the two happened.
-  @visibleForTesting
-  static Duration? defaultTimeout;
-
   static Future<Map<String, dynamic>> sendRequest({
     required String serviceSlug,
     required String methodSlug,
     String? input,
     http.Client? client,
-    Duration? timeout,
   }) async {
     final Uri url = Uri.parse(apiUrl('/$serviceSlug/$methodSlug'));
     final Map<String, dynamic> body = input == null ? {} : {methodSlug: input};
 
     final effectiveClient = client ?? httpClient;
-    final effectiveTimeout = timeout ?? defaultTimeout;
 
+    // No client-side timeout: the backend itself answers 503 (not sent) or 504 (sent, not
+    // confirmed) within a few seconds, and a client timeout could not tell which happened.
     final http.Response response;
     try {
-      final requestFuture = effectiveClient != null
+      response = await (effectiveClient != null
           ? effectiveClient.post(
               url,
               headers: {
@@ -83,10 +77,7 @@ class MethodService {
                 'Content-Type': 'application/json',
               },
               body: json.encode(body),
-            );
-      response = effectiveTimeout != null
-          ? await requestFuture.timeout(effectiveTimeout)
-          : await requestFuture;
+            ));
     } catch (e) {
       throw Exception('Request failed: $e');
     }

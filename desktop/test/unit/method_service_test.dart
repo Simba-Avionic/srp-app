@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -191,34 +190,6 @@ void main() {
             (e) => e.toString(),
             'message',
             contains('Request failed:'),
-          ),
-        ),
-      );
-    });
-
-    test(
-        'defaultTimeout is null so UI defers timeout classification to the backend',
-        () {
-      expect(MethodService.defaultTimeout, isNull);
-    });
-
-    test('enforces explicit timeout when caller passes timeout duration', () async {
-      final hangingCompleter = Completer<http.Response>();
-      final client = MockClient((request) => hangingCompleter.future);
-
-      await expectLater(
-        () => MethodService.sendRequest(
-          serviceSlug: 'engineservice',
-          methodSlug: 'setmode',
-          input: '64',
-          client: client,
-          timeout: const Duration(milliseconds: 25),
-        ),
-        throwsA(
-          isA<Exception>().having(
-            (e) => e.toString(),
-            'message',
-            contains('TimeoutException'),
           ),
         ),
       );

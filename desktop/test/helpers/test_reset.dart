@@ -14,5 +14,4 @@ void resetAllAppTestState({String? adminPassword}) {
   AppShell.defaultHttpClient = null;
   Sidebar.defaultHttpClient = null;
   MethodService.httpClient = null;
-  MethodService.defaultTimeout = null;
 }
