@@ -203,7 +203,7 @@ jobs:
       - name: Checkout srp-app
         uses: actions/checkout@v4
 
-      - name: Validate docker-entrypoint.sh and nginx.conf.template in nginx:1.27-alpine
+      - name: Validate docker-entrypoint.sh and nginx.conf.template in nginx:alpine
         run: |
           set -euo pipefail
 
@@ -220,7 +220,7 @@ jobs:
               -e ADMIN_PASSWORD="$TEST_PW" \
               -v "$PWD/desktop/nginx/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro" \
               -v "$PWD/desktop/docker-entrypoint.sh:/docker-entrypoint.sh:ro" \
-              nginx:1.27-alpine \
+              nginx:alpine \
               /docker-entrypoint.sh sh -ec '
                 grep -q "server 127.0.0.1:5000;" /etc/nginx/conf.d/default.conf
                 # set -e ignores a command negated with !, so fail by hand.
@@ -255,7 +255,7 @@ jobs:
             --add-host=host.docker.internal:host-gateway \
             -v "$PWD/desktop/nginx/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro" \
             -v "$PWD/desktop/docker-entrypoint.sh:/docker-entrypoint.sh:ro" \
-            nginx:1.27-alpine \
+            nginx:alpine \
             nginx -t
 
   docker-build:

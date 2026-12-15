@@ -11,7 +11,7 @@ Ground-station verification guide for **SimLE Orzeł 7 (`srp-app`)**: the code g
                         /  \
                        /    \      Layer 5: Nginx & Docker Validation
                       / Nginx\     desktop/docker-entrypoint.sh, config.json escaping,
-                     /--------\    nginx -t inside nginx:1.27-alpine, reverse-proxy routes
+                     /--------\    nginx -t inside nginx:alpine, reverse-proxy routes
                     /          \
                    /  Playwright\  Layer 4: Full-Stack Web E2E (tests/e2e_web)
                   /  Chromium E2E\ Flutter Web + FastAPI/Socket.IO + real srp-simulations

@@ -15,12 +15,14 @@ DESKTOP_DOCKERFILE = REPO_ROOT / "desktop" / "Dockerfile"
 CI_WORKFLOW = "ci.yml"
 RELEASE_WORKFLOW = "release-docker.yml"
 CI_JOB = "ci"
+NGINX_JOB = "nginx-validate"
 # A job `if:` that calls one of these replaces the implicit success(), so the job can run after its needs failed.
 STATUS_FUNCTION = re.compile(r"\b(?:success|failure|always|cancelled)\s*\(")
 DOCKER_BUILD_FILE = re.compile(r"\bdocker (?:buildx )?build\b.*?(?:--file|-f)[ =](\S+)")
 DOCKER_PUSH_OR_LOGIN = re.compile(r"\bdocker (?:push|login)\b|--push\b|docker/login-action|docker/build-push-action")
 SRP_SIMULATIONS_REPOSITORY = "Simba-Avionic/srp-simulations"
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
+NGINX_IMAGE = re.compile(r"\bnginx:[\w.-]+")
 ENV_EXPRESSION = re.compile(r"\$\{\{\s*env\.(\w+)\s*\}\}")
 
 
@@ -115,3 +117,16 @@ def test_should_pin_srp_simulations_to_a_commit_and_refuse_the_builtin_simulator
 
     # then
     assert simulator_jobs == expected
+
+
+def test_should_validate_nginx_in_the_base_image_the_desktop_image_ships_when_ci_checks_the_template():
+    # given
+    final_stage = [line for line in DESKTOP_DOCKERFILE.read_text(encoding="utf-8").splitlines() if line.startswith("FROM ")][-1]
+    expected = {final_stage.split()[1]}
+
+    # when
+    nginx_steps = load_workflow(CI_WORKFLOW)["jobs"][NGINX_JOB]["steps"]
+    validated_images = {image for step in nginx_steps for image in NGINX_IMAGE.findall(step.get("run", ""))}
+
+    # then
+    assert validated_images == expected
