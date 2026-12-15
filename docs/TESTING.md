@@ -58,6 +58,8 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
    .venv/bin/python -m playwright install --with-deps chromium
    ```
 
+   Without Playwright's Chromium the E2E suite falls back to a system Chromium. A snap Chromium has its own `/tmp`, so if the checkout's real path (symlinks resolved) is under `/tmp`, it saves downloads where the tests cannot read them, and the CSV download test fails with `ENOENT`. To fix that, install Playwright's Chromium with the command above, or keep the checkout outside `/tmp`.
+
 2. Fetch Flutter packages (also run automatically by `make test-flutter` if `desktop/.dart_tool/package_config.json` is missing):
 
    ```bash
