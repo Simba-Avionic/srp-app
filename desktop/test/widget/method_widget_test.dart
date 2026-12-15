@@ -523,24 +523,28 @@ void main() {
     );
 
     testWidgets(
-      'should cancel without sending when confirm dialog barrier is dismissed',
+      'should keep the confirm dialog open without sending when the option is tapped twice quickly',
       (tester) async {
         // given
         final requests = <http.Request>[];
         await tester.pumpWidget(methodWidget(
-          makeMethod(name: 'SetMode', confirm: true),
+          makeButtonsMethod(
+            name: 'Deploy',
+            options: const [OptionDef(label: 'OPEN', value: 1, confirm: true)],
+          ),
           echoClient(requests),
         ));
-        await tester.enterText(find.byKey(const Key('input-TankService-SetMode')), '7');
+        final button = tester.getCenter(find.byKey(const Key('btn-TankService-Deploy-open')));
+        const expected = (1, 0);
 
         // when
-        await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
-        await tester.pumpAndSettle();
-        await tester.tapAt(const Offset(5, 5));
+        await tester.tapAt(button);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(button);
         await tester.pumpAndSettle();
 
         // then
-        expect((find.byType(AlertDialog).evaluate().length, requests.length), (0, 0));
+        expect((find.byType(AlertDialog).evaluate().length, requests.length), expected);
       },
     );
   });

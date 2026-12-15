@@ -47,6 +47,9 @@ class _MethodWidgetState extends State<MethodWidget> {
     };
     final confirmed = await showDialog<bool>(
       context: context,
+      // A quick double tap on the button lands its second tap on the barrier; dismissing there would cancel a
+      // parachute or primer command silently. Only CANCEL, SEND or Escape close the dialog.
+      barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         key: Key('confirm-$service-$method'),
         title: const Text('Confirm command'),

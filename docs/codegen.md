@@ -198,7 +198,8 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
   per option, visible text `"<LABEL> (<value>)"`.
 - Requests send the value as a string (`"1"`), as today.
 - Confirm: a dialog names the service, method and value (`Send an empty value to …` for an empty
-  text box); cancel sends nothing.
+  text box); cancel sends nothing. A tap outside the dialog does nothing, so the second tap of a quick
+  double tap cannot cancel the command unseen; only CANCEL, SEND or Escape close it.
 - Results: the decoded value; `false` shows as `Rejected (false)` in red; a 502 with `"sent": true`
   shows `Sent, reply unreadable`; 503 shows `Not sent (ECU offline)`; 504 shows `Sent, not confirmed`;
   other failures show `Error`.
