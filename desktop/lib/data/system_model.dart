@@ -1,4 +1,4 @@
-enum MethodControl { send, buttons, text }
+enum MethodControl { send, buttons, text, form }
 
 class OptionDef {
   final String label;
@@ -10,6 +10,15 @@ class OptionDef {
   String get keySuffix => label.toLowerCase().replaceAll(' ', '-');
 }
 
+/// One member of a struct input. [length] is set for a fixed-length array of [type].
+class FieldDef {
+  final String name;
+  final String type;
+  final int? length;
+
+  const FieldDef({required this.name, required this.type, required this.length});
+}
+
 class MethodDef {
   final String name;
   final String slug;
@@ -18,6 +27,12 @@ class MethodDef {
   final bool confirm;
   final List<OptionDef> options;
 
+  /// The struct members a [MethodControl.form] asks for, in definition order.
+  final List<FieldDef> inFields;
+
+  /// Field names of a struct result, which the backend sends as a list of values.
+  final List<String>? resultFields;
+
   const MethodDef({
     required this.name,
     required this.slug,
@@ -25,6 +40,8 @@ class MethodDef {
     required this.control,
     required this.confirm,
     required this.options,
+    this.inFields = const [],
+    this.resultFields,
   });
 }
 

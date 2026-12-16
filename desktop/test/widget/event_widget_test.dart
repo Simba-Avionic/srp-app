@@ -267,5 +267,19 @@ void main() {
       final text = tester.widget<Text>(find.byKey(const Key('event-value-TankService-radioEvent')));
       expect((text.data, text.maxLines, text.overflow), expected);
     });
+
+    testWidgets('should shorten an array member when a struct event carries one', (tester) async {
+      // given
+      final fakeService = FakeEventService();
+      await tester.pumpWidget(eventWidget(makeEvent(name: 'blobEvent', fields: ['length', 'data']), fakeService));
+      const expected = 'length: 2, data: [9, 8, 0, 0, 0, 0, 0, 0, … (16 values)]';
+
+      // when
+      fakeService.emitEvent([2, [9, 8, for (var i = 0; i < 14; i++) 0]]);
+      await tester.pump();
+
+      // then
+      expect(shownValue(tester, 'blobEvent'), expected);
+    });
   });
 }

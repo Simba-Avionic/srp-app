@@ -8,6 +8,7 @@ MethodDef makeMethod({
   MethodControl control = MethodControl.text,
   bool confirm = false,
   List<OptionDef> options = const [],
+  List<String>? resultFields,
 }) {
   return MethodDef(
     name: name,
@@ -16,6 +17,30 @@ MethodDef makeMethod({
     control: control,
     confirm: confirm,
     options: options,
+    resultFields: resultFields,
+  );
+}
+
+/// A struct-input method shaped like FuelService.StartRefueling and
+/// EepromService.SetConfig: scalar members and a uint8 byte buffer.
+MethodDef makeFormMethod({
+  String name = 'SetConfig',
+  bool confirm = false,
+  List<FieldDef> fields = const [
+    FieldDef(name: 'key', type: 'uint16', length: null),
+    FieldDef(name: 'value', type: 'uint8', length: 4),
+  ],
+  List<String>? resultFields,
+}) {
+  return MethodDef(
+    name: name,
+    slug: name.toLowerCase(),
+    inType: 'ConfigEntry',
+    control: MethodControl.form,
+    confirm: confirm,
+    options: const [],
+    inFields: fields,
+    resultFields: resultFields,
   );
 }
 

@@ -51,7 +51,7 @@ class MethodService {
   static Future<Map<String, dynamic>> sendRequest({
     required String serviceSlug,
     required String methodSlug,
-    String? input,
+    Object? input,
     http.Client? client,
   }) async {
     final Uri url = Uri.parse(apiUrl('/$serviceSlug/$methodSlug'));

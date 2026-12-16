@@ -80,3 +80,36 @@ String _formatFloatingPoint(double value) {
   final formatted = value.toStringAsFixed(2);
   return formatted == '-0.00' ? '0.00' : formatted;
 }
+
+/// How many leading values of an array member a struct shows before its length.
+const int shownArrayValues = 8;
+
+/// A struct the backend sent as a list of values in definition order, shown as
+/// `name: value` pairs. Values are shown as received, unrounded; an array member
+/// shows its first [shownValues] values and how many it has, or all of them
+/// when [shownValues] is null.
+String formatStructValue(
+  List<String> fields,
+  List<dynamic> values, {
+  String missing = '-',
+  int? shownValues = shownArrayValues,
+}) {
+  return [
+    for (var i = 0; i < fields.length; i++)
+      '${fields[i]}: ${_formatMember(values[i], missing, shownValues)}',
+  ].join(', ');
+}
+
+String _formatMember(dynamic value, String missing, int? shownValues) {
+  if (value == null) {
+    return missing;
+  }
+  if (value is List) {
+    final limit = shownValues ?? value.length;
+    final shown = value.take(limit).map((item) => item ?? missing).join(', ');
+    return value.length > limit
+        ? '[$shown, … (${value.length} values)]'
+        : '[$shown]';
+  }
+  return '$value';
+}

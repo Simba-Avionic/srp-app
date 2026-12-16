@@ -87,10 +87,7 @@ class _EventWidgetState extends State<EventWidget> {
     final fields = widget.event.fields;
     if (fields != null) {
       if (value is List && value.length == fields.length) {
-        return [
-          for (var i = 0; i < fields.length; i++)
-            '${fields[i]}: ${value[i] ?? _noValue}',
-        ].join(', ');
+        return formatStructValue(fields, value, missing: _noValue);
       }
       return formatDisplayValue(value);
     }

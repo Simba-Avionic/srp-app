@@ -646,5 +646,217 @@ void main() {
       // then
       expect(requests.map((request) => json.decode(request.body)).toList(), expected);
     });
+
+    testWidgets('should send one JSON object with every member as text when the form is filled', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeFormMethod(), echoClient(requests)));
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-key')), '7');
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-value')), '1, 2');
+      final expected = {
+        'setconfig': {
+          'key': '7',
+          'value': ['1', '2', '0', '0'],
+        },
+      };
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-SetConfig-send')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect(json.decode(requests.single.body), expected);
+    });
+
+    testWidgets('should show the error at each bad field and send nothing when the form does not validate', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeFormMethod(), echoClient(requests)));
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-key')), '70000');
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-value')), '1, 256');
+      const expected = (true, true, 0);
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-SetConfig-send')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect(
+        (
+          find.text('key: not a uint16 (0 to 65535)').evaluate().isNotEmpty,
+          find.text('value[1]: not a uint8 (0 to 255)').evaluate().isNotEmpty,
+          requests.length,
+        ),
+        expected,
+      );
+    });
+
+    testWidgets('should name the struct value in the confirm dialog and send nothing on cancel when the form method asks first', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(
+        makeFormMethod(
+          name: 'StartRefueling',
+          confirm: true,
+          fields: const [
+            FieldDef(name: 'tank_id', type: 'uint8', length: null),
+            FieldDef(name: 'target_value', type: 'uint16', length: null),
+          ],
+        ),
+        echoClient(requests),
+      ));
+      await tester.enterText(find.byKey(const Key('input-TankService-StartRefueling-tank_id')), '1');
+      await tester.enterText(find.byKey(const Key('input-TankService-StartRefueling-target_value')), '500');
+      const expected = (true, 0);
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-StartRefueling-send')));
+      await tester.pumpAndSettle();
+      final named = find.text('Send {tank_id: 1, target_value: 500} to TankService StartRefueling?').evaluate().isNotEmpty;
+      await waitForConfirmButtons(tester);
+      await tester.tap(find.byKey(const Key('confirm-cancel-TankService-StartRefueling')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect((named, requests.length), expected);
+    });
+
+    testWidgets('should send the struct once on confirm when the form method asks first', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(
+        makeFormMethod(
+          name: 'StartRefueling',
+          confirm: true,
+          fields: const [
+            FieldDef(name: 'tank_id', type: 'uint8', length: null),
+            FieldDef(name: 'target_value', type: 'uint16', length: null),
+          ],
+        ),
+        echoClient(requests),
+      ));
+      await tester.enterText(find.byKey(const Key('input-TankService-StartRefueling-tank_id')), '1');
+      await tester.enterText(find.byKey(const Key('input-TankService-StartRefueling-target_value')), '500');
+      final expected = [
+        {
+          'startrefueling': {'tank_id': '1', 'target_value': '500'},
+        },
+      ];
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-StartRefueling-send')));
+      await tester.pumpAndSettle();
+      await waitForConfirmButtons(tester);
+      await tester.tap(find.byKey(const Key('confirm-send-TankService-StartRefueling')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect([for (final request in requests) json.decode(request.body)], expected);
+    });
+
+    testWidgets('should show every array value in a dialog when ALL is pressed on a shortened struct result', (tester) async {
+      // given
+      final bytes = [for (var i = 0; i < 768; i++) i % 256];
+      final client = MockClient((request) async => http.Response(json.encode({'result': [0, 7, bytes]}), 200));
+      await tester.pumpWidget(methodWidget(
+        makeMethod(name: 'GetConfig', inType: 'uint16', resultFields: ['status', 'key', 'value']),
+        client,
+      ));
+      await tester.enterText(find.byKey(const Key('input-TankService-GetConfig')), '7');
+      await tester.tap(find.byKey(const Key('btn-TankService-GetConfig-send')));
+      await tester.pumpAndSettle();
+      final expected = 'status: 0, key: 7, value: [${bytes.join(', ')}]';
+
+      // when
+      await tester.tap(find.byKey(const Key('result-all-TankService-GetConfig')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect(tester.widget<SelectableText>(find.byKey(const Key('result-full-TankService-GetConfig'))).data, expected);
+    });
+
+    testWidgets('should show a struct result as named fields with a long array shortened when the method returns a struct', (tester) async {
+      // given
+      final result = [0, 7, [for (var i = 0; i < 768; i++) i % 256]];
+      final client = MockClient((request) async => http.Response(json.encode({'result': result}), 200));
+      await tester.pumpWidget(methodWidget(
+        makeMethod(name: 'GetConfig', inType: 'uint16', resultFields: ['status', 'key', 'value']),
+        client,
+      ));
+      await tester.enterText(find.byKey(const Key('input-TankService-GetConfig')), '7');
+      const expected = 'status: 0, key: 7, value: [0, 1, 2, 3, 4, 5, 6, 7, … (768 values)]';
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-GetConfig-send')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect(tester.widget<Text>(find.byKey(const Key('result-TankService-GetConfig'))).data, expected);
+    });
+
+    testWidgets('should send the struct once when SEND of a form is tapped twice quickly', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeFormMethod(), echoClient(requests)));
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-key')), '7');
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-value')), '1, 2');
+      final send = find.byKey(const Key('btn-TankService-SetConfig-send'));
+      const expected = 1;
+
+      // when
+      await tester.tap(send);
+      await tester.pump(_withinDoubleTap);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+
+      // then
+      expect(requests.length, expected);
+    });
+
+    testWidgets('should send both structs when SEND is tapped again with another value within a double tap time', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeFormMethod(), echoClient(requests)));
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-key')), '7');
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-value')), '1, 2');
+      final send = find.byKey(const Key('btn-TankService-SetConfig-send'));
+      final expected = [
+        for (final key in ['7', '8'])
+          {
+            'setconfig': {
+              'key': key,
+              'value': ['1', '2', '0', '0'],
+            },
+          },
+      ];
+
+      // when
+      await tester.tap(send);
+      await tester.pump(_withinDoubleTap);
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-key')), '8');
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+
+      // then
+      expect([for (final request in requests) json.decode(request.body)], expected);
+    });
+
+    testWidgets('should neither send nor close the confirm dialog of a form when SEND is tapped right after it opens', (tester) async {
+      // given
+      final requests = <http.Request>[];
+      await tester.pumpWidget(methodWidget(makeFormMethod(confirm: true), echoClient(requests)));
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-key')), '7');
+      await tester.enterText(find.byKey(const Key('input-TankService-SetConfig-value')), '1, 2');
+      const expected = (1, 0);
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-SetConfig-send')));
+      await tester.pump(_withinDoubleTap);
+      await tester.tapAt(tester.getCenter(find.byKey(const Key('confirm-send-TankService-SetConfig'))));
+      await tester.pumpAndSettle();
+
+      // then
+      expect((find.byType(AlertDialog).evaluate().length, requests.length), expected);
+    });
   });
 }
