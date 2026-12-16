@@ -23,7 +23,7 @@ from api.common import ecu_offline_response, error_response, method_result_respo
 from api.save_to_file.router import save_router, set_columns, stop_collecting
 from codegen.definitions import csv_column, parse_json
 from codegen.model import MANIFEST_PATH, REPO_ROOT, MethodSpec, load_manifest
-from proxy.app.codec import Codec, InputError, parse_argument
+from proxy.app.codec import Codec, InputError
 from proxy.app.service_client import EcuOfflineError, ServiceClient
 from proxy.app.settings import CORS_ALLOWED_ORIGINS, INTERFACE_IP, MULTICAST_GROUP, SD_PORT
 
@@ -111,7 +111,7 @@ def _method_handler(client: ServiceClient, method: MethodSpec) -> Callable[[Requ
             logger.warning("Rejected {} {}: Content-Type is not {}", request.method, request.url.path, JSON_MEDIA_TYPE)
             return error_response(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"the body must be sent as {JSON_MEDIA_TYPE}")
         try:
-            value = parse_argument(method, await _json_body(request))
+            value = client.codec.parse_argument(method, await _json_body(request))
         except InputError as error:
             logger.warning("Rejected {} {}: {}", request.method, request.url.path, error)
             return error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -274,3 +275,58 @@ def test_should_refuse_the_builtin_simulator_when_ci_has_no_schema_driven_srp_si
 
     # then
     assert str(error.value) == expected
+
+
+def make_srp_simulations_workspace(root: Path, value_type: object) -> Path:
+    sim_dir = root / "srp-simulations"
+    (sim_dir / "app").mkdir(parents=True)
+    (sim_dir / "app" / "main.py").write_text("", encoding="utf-8")
+    (sim_dir / "app" / "boards.py").write_text("", encoding="utf-8")
+    someip_dir = root / "system_definition" / "someip"
+    someip_dir.mkdir(parents=True)
+    document = {"data_structure": {"EepromConfigEntry": {"key": "uint16", "value": value_type}}}
+    (someip_dir / "eeprom.json").write_text(json.dumps(document), encoding="utf-8")
+    return sim_dir
+
+
+def test_should_use_the_builtin_simulator_and_name_the_field_when_srp_simulations_would_read_an_array_field(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    # given
+    with_array = make_srp_simulations_workspace(tmp_path / "with_array", ["uint8", 768])
+    without_array = make_srp_simulations_workspace(tmp_path / "without_array", "uint8")
+    definition_path = tmp_path / "with_array" / "system_definition" / "someip" / "eeprom.json"
+    expected = (
+        True,
+        False,
+        [
+            f"srp-simulations at {with_array} cannot load the fixed-length array field "
+            f"{definition_path}: data_structure.EepromConfigEntry.value; using the built-in simulator"
+        ],
+    )
+
+    # when
+    with caplog.at_level(logging.WARNING, logger=simulator_harness.__name__):
+        use_builtin = [
+            simulator_harness.SrpSimulatorProcess(services=["EepromService"], log_dir=tmp_path / "logs", sim_dir=sim_dir)._use_builtin
+            for sim_dir in (with_array, without_array)
+        ]
+
+    # then
+    assert (*use_builtin, caplog.messages) == expected
+
+
+def test_should_use_the_builtin_simulator_without_an_error_when_ci_runs_a_definition_with_an_array_field(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # given
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("SRP_USE_BUILTIN_SIMULATOR", raising=False)
+    sim_dir = make_srp_simulations_workspace(tmp_path, ["uint8", 768])
+    expected = True
+
+    # when
+    simulator = simulator_harness.SrpSimulatorProcess(services=["EepromService"], log_dir=tmp_path / "logs", sim_dir=sim_dir)
+
+    # then
+    assert simulator._use_builtin == expected

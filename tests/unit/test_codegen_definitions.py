@@ -387,3 +387,45 @@ def test_should_fail_fast_when_a_long_string_is_never_closed():
 
     # then
     assert str(error.value) == expected
+
+
+def test_should_spell_an_array_field_as_element_and_length_when_a_struct_has_one(tmp_path: Path):
+    # given
+    structs = {"EepromConfigEntry": {"key": "uint16", "value": ["uint8", 768], "gains": ["srp.apps.float32", 2]}}
+    root = make_definitions(tmp_path, {"a.json": make_file(structs=structs)})
+    expected = {"EepromConfigEntry": (("key", "uint16"), ("value", "uint8[768]"), ("gains", "float32[2]"))}
+
+    # when
+    definitions = load_definitions(root)
+
+    # then
+    assert definitions.structs == expected
+
+
+@pytest.mark.parametrize(
+    ("field_type", "expected"),
+    [
+        pytest.param(["Point", 2], "data_structure.S.f[0]: array element type 'Point' is not a primitive", id="array-of-struct"),
+        pytest.param([["uint8", 2], 2], "data_structure.S.f[0] must be a non-empty string, got ['uint8', 2]", id="array-of-array"),
+        pytest.param(["uint8", 0], "data_structure.S.f[1] must be an integer from 1 to 65535, got 0", id="zero-length"),
+        pytest.param(["uint8", -1], "data_structure.S.f[1] must be an integer from 1 to 65535, got -1", id="negative-length"),
+        pytest.param(["uint8", 65536], "data_structure.S.f[1] must be an integer from 1 to 65535, got 65536", id="length-too-large"),
+        pytest.param(["uint8", 2.0], "data_structure.S.f[1] must be an integer from 1 to 65535, got 2.0", id="float-length"),
+        pytest.param(["uint8", "2"], "data_structure.S.f[1] must be an integer from 1 to 65535, got '2'", id="text-length"),
+        pytest.param(["uint8", True], "data_structure.S.f[1] must be an integer from 1 to 65535, got True", id="bool-length"),
+        pytest.param(["uint8", 2, 2], "data_structure.S.f must be [element type, length], got ['uint8', 2, 2]", id="too-many-items"),
+        pytest.param(["uint8"], "data_structure.S.f must be [element type, length], got ['uint8']", id="no-length"),
+    ],
+)
+def test_should_name_the_file_and_path_when_an_array_field_is_malformed(tmp_path: Path, field_type: Any, expected: str):
+    # given
+    structs = {"Point": {"x": "float32"}, "S": {"f": field_type}}
+    root = make_definitions(tmp_path, {"a.json": make_file(structs=structs)})
+    expected_message = f"someip/a.json: {expected}"
+
+    # when
+    with pytest.raises(DefinitionError) as error:
+        load_definitions(root)
+
+    # then
+    assert str(error.value) == expected_message

@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 import socketio
 
-from codegen.definitions import BOOL, FLOAT_TYPES
+from codegen.definitions import BOOL, FLOAT_TYPES, split_field_type
 from codegen.model import EventSpec, ServiceSpec
 from tests import manifest_helpers
 from tests.conftest import LiveSomeIpStack, start_live_someip_stack
@@ -200,6 +200,9 @@ def _sample_value(type_name: str, index: int) -> Any:
     fields = manifest_helpers.manifest().structs.get(type_name)
     if fields is not None:
         return {field: _sample_value(field_type, index + offset) for offset, (field, field_type) in enumerate(fields)}
+    element, length = split_field_type(type_name)
+    if length is not None:
+        return [_sample_value(element, index)] * length
     if type_name == BOOL:
         return index % 2 == 0
     if type_name in FLOAT_TYPES:

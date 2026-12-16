@@ -16,11 +16,11 @@ srp_app.json ──────────────────────�
 | Module | Owns |
 | --- | --- |
 | `codegen/definitions.py` | Reads `someip/**/*.json` into frozen dataclasses. Every rule below is enforced; every error is a `DefinitionError` naming the file and the dotted path (a clash between two services names both). Also has `read_json` and `check_keys`, shared with the overlay reader, and the one primitive type table (struct format and integer range per type) that `check_value` and the backend codec share. |
-| `codegen/overlay.py` | Reads `srp_app.json`. Unknown keys are errors. Holds the control names `CONTROL_SEND`, `CONTROL_TEXT`, `CONTROL_BUTTONS`. |
+| `codegen/overlay.py` | Reads `srp_app.json`. Unknown keys are errors. Holds the control names `CONTROL_SEND`, `CONTROL_TEXT`, `CONTROL_BUTTONS`, `CONTROL_FORM`. |
 | `codegen/model.py` | Manifest dataclasses, `build_manifest`, `dump_manifest`, `load_manifest`, and `check_value(type_name, value, where) -> None`, the one range check used by the generator and by the backend; it raises `ValueError` with a message starting with `where`. Also `MANIFEST_PATH`, `MANIFEST_RELATIVE_PATH` and `DART_RELATIVE_PATH`. |
-| `codegen/emit.py` | Renders the Dart model, one `MethodDef` field, `EventDef` or `OptionDef` per line with trailing commas, so a regenerate diff shows exactly what changed. |
+| `codegen/emit.py` | Renders the Dart model, one `MethodDef` field, `EventDef`, `OptionDef` or `FieldDef` per line with trailing commas, so a regenerate diff shows exactly what changed. `inFields` and `resultFields` are written only for struct inputs and struct results, so a definition without them renders as it did before they existed. |
 | `codegen/__main__.py` | `python -m codegen [--check] [--definitions DIR] [--overlay FILE] [--out ROOT]`. Exit 0 ok, 1 stale (prints a diff; outputs are compared byte for byte, so CRLF line ends are stale), 2 invalid input (any rule below, unreadable JSON, too deeply nested JSON). |
-| `proxy/app/codec.py` | Generic little-endian codec for primitives and flat structs, and `parse_argument(method, body)` for REST input. |
+| `proxy/app/codec.py` | Generic little-endian codec for primitives and flat structs with fixed-length array fields, and `Codec.parse_argument(method, body)` for REST input. |
 | `proxy/app/service_client.py` | One `ServiceClient` per manifest service: someipy client, last-value cache, `call(method, value)`, the 2.5 s offline check. |
 | `api/app.py` | Builds every route, Socket.IO handler, client task and CSV column from the manifest in loops. |
 | `desktop/lib/data/system_model.dart` | Hand-written Dart classes the generated file instantiates. |
@@ -41,12 +41,15 @@ srp_app.json ──────────────────────�
   direction is `void`.
 - Types: `void`, `bool`, `uint8/16/32/64`, `int8/16/32/64`, `float32/64`, or a struct name.
   A dotted type name resolves to its last part (`srp.apps.X`, `srp.env.X` and
-  `srp.platform.sm.X` all mean `X`). Structs are non-empty, flat, ordered `field: primitive` maps.
+  `srp.platform.sm.X` all mean `X`). Structs are non-empty, flat, ordered maps of `field: primitive`
+  or `field: [primitive, N]`, a fixed-length array of N elements (1 ≤ N ≤ 65535, an integer, not a
+  bool). The element type resolves like any type name; the array form must have exactly two items.
+  The manifest spells an array field's type `"<primitive>[N]"`, e.g. `"uint8[768]"`.
   A struct name is not a primitive or `void`. The same struct defined identically twice is fine;
-  differently is an error. Arrays, strings, enums and
-  nested structs are rejected.
-- Events: any non-void type. Methods: `in` is void or a primitive (a struct input is rejected
-  through the control rules below); `out` is anything.
+  differently is an error. Strings, enums, dynamic-length arrays, nested structs and arrays of
+  structs or arrays are rejected (no definition uses them). An array may only be a struct field,
+  not a method or event type of its own.
+- Events: any non-void type. Methods: `in` and `out` are any type.
 - Names of services, methods, events, structs and struct fields match `[A-Za-z][A-Za-z0-9_]*`.
   The slug is the lowercase name.
 - Unique globally: service name, `service_id`, service slug, and the CSV column
@@ -81,9 +84,9 @@ srp_app.json ──────────────────────�
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `client_port_base` | client UDP ports are `client_port_base + index`, services ordered by id, so with 17 services the default uses 10319 to 10335; the last port must be at most 65535 | 10319 |
-| method `control` | `send` (void input only), `buttons` (one per option), `text` (input box) | `send` for void input, else `text` |
+| method `control` | `send` (void input only), `buttons` (one per option), `text` (input box; primitive input only), `form` (one input per struct member; struct input only) | `send` for void input, `text` for a primitive, `form` for a struct |
 | method `options` | `label`, `value`, `confirm`; see below | required for `buttons`, forbidden otherwise |
-| method `confirm` | ask before sending; for `send` and `text` | false |
+| method `confirm` | ask before sending; for `send`, `text` and `form` | false |
 | event `divisor` | value = raw / divisor; integer events only (a float from the ECU is already in engineering units) | none |
 | event `unit` | shown after the value; numeric events only | none |
 | event `smoothing` | UI moving-average window in UI polls, one every 100 ms, so 40 is about 4 s (2 to 10000); numeric events only | none |
@@ -129,6 +132,9 @@ the system.
 ## REST
 
 `POST /<service slug>/<method slug>`, body `{"<method slug>": value}`, `{}` for void.
+A struct input is a JSON object with exactly the struct's members, e.g.
+`{"startrefueling": {"tank_id": 1, "target_value": 500}}`; each member takes what its type takes
+below, and an array member takes a JSON list of exactly N such values.
 
 Input is validated before the ECU is looked up. Anything else is 422 `{"error": "<what is wrong>"}`:
 
@@ -138,6 +144,7 @@ Input is validated before the ECU is looked up. Anything else is 422 `{"error": 
 | `bool` | JSON `true`/`false`, the integers 0/1, or the strings `"true"`, `"false"`, `"0"`, `"1"` |
 | `float32/64` | a JSON number, or a decimal string matching `-?([0-9]+(\.[0-9]*)?\|\.[0-9]+)([eE][-+]?[0-9]+)?` (no `+`, spaces, `_`, `nan` or `inf`), finite and within the type's range; never a bool |
 | `void` | an empty body `{}`; any key is an error |
+| struct | a JSON object with every member and no other key; each member as its type above, an array member as a list of exactly N values; an error names the member, e.g. `setconfig.value[5]: 256 is not a uint8 (0 to 255)` |
 | `control: buttons` | additionally, the value must equal one of the option values |
 
 The body must be an object with exactly the one key. A body that is not JSON, has a key twice,
@@ -152,7 +159,7 @@ Responses:
 
 | Status | Body | When |
 | --- | --- | --- |
-| 200 | `{"result": value}` | ECU replied RESPONSE with E_OK; value decoded with `out_type` (`null` for void, a list for structs) |
+| 200 | `{"result": value}` | ECU replied RESPONSE with E_OK; value decoded with `out_type` (`null` for void, a list of field values for structs, an array member as a nested list) |
 | 400 | `{"error": "Error in method call", "code": "<ReturnCode name>"}` | ECU replied RESPONSE with another return code |
 | 403 | `{"error": "requests from <origin> are not allowed"}` | the request has an `Origin` header that is neither in `CORS_ALLOWED_ORIGINS` nor the same IP address (or `localhost`) and port as its `Host`; nothing is sent. The same check guards `/save/start`, `/save/stop` and `/save/reset`. A request without `Origin` (curl, the native app) is not checked. A host name never counts as same-origin, because under DNS rebinding the attacker's page has the backend's address under the attacker's name, in both `Origin` and `Host` |
 | 415 | `{"error": "the body must be sent as application/json"}` | the request's `Content-Type` is not `application/json`; nothing is sent. A browser sends a text/plain or form POST to another origin without a CORS preflight, so without this any web page could send commands |
@@ -175,21 +182,44 @@ Namespace `/<service slug>`. On connect the server emits `connected`
 `{"message": "Connected to <slug> namespace"}` to the client. When the client emits
 `<event slug>`, the server emits `<event slug>` `{"event_name": "<event slug>", "response": value}`
 back to that client only. Value: `null` before the first event, the scaled number for scalars, a list
-of field values in definition order for structs. The value becomes `null` again when an event
+of field values in definition order for structs (an array member is a nested list). The value becomes `null` again when an event
 payload does not decode (see Wire below), and a float the ECU sends as NaN or infinity is `null`
 too. On an exception it emits `event_error` `{"error": "..."}`. Unknown event names get no reply.
 
 ## Wire
 
-Little-endian, struct fields packed in definition order. A payload must have exactly the length of
-its type, and a `bool` byte must be 0 or 1; anything else is a decode error (an event value becomes
-`null`, a method reply gives the 502 above).
+Little-endian, struct fields packed in definition order with no padding. A fixed-length array is its
+N elements back to back, each as its primitive, with no length field: `uint8[768]` is 768 bytes. A
+payload must have exactly the length of its type, and a `bool` byte must be 0 or 1; anything else
+is a decode error (an event value becomes `null`, a method reply gives the 502 above).
+
+Where these rules come from:
+
+- The ECU's SOME/IP payloads are written by code that srp_platform's model generator emits (srp
+  links `@srp_platform//...` and `//deployment/apps/<app>:someip_lib`). In srp_platform 0.0.10
+  (`release-2503_someip_fi`, 1539d96), `tools/model_generator/ara/common/data_structure_parser.py`
+  defaults a struct to `endian = "little"`, `data_structure_extractor.py` appends each member with
+  `out.insert(out.end(), ...)` and reads it at the running sum of the earlier members' sizes, so
+  there is no padding, and `someip/lib/someip_extractor.py` hands the whole payload to that
+  converter. Compiled, it turns `RefuelRequestType {tank_id: 1, target_value: 500}` into `01f401`,
+  the same bytes this codec writes.
+- srp also has a big-endian serializer, `communication-core/network-data/network_data_type.h` with
+  `core/common/endianess_converter.h` (it reverses the bytes). It is used for I2C and GPIO frame
+  headers (`mw/i2c_service/data/header.h`, `mw/gpio_server/data`), not for SOME/IP payloads, so it
+  does not apply here.
+- Arrays: srp_platform up to 0.0.10 cannot load a `[type, N]` field at all (`CreateVariable` fails
+  on the list), and the pinned srp `WORKSPACE` uses `release-2503`. A definition with arrays needs a
+  newer platform (srp master uses `20261116-212020`), which was not available to check. The array
+  rule follows the someipy fork the backend runs: `someipy/serialization.py` writes a
+  `SomeIpFixedSizeArray` as its elements only, and only `SomeIpDynamicSizeArray` has a length
+  field, which is also the SOME/IP rule for fixed-length arrays. Bench-test the first array
+  service against a real ECU.
 
 ## CSV
 
 Columns: `timestamp`, then `<service slug>_<event slug>` for every event, services by id, events by
-id. A cell is empty for `null`, else `str(value)` (a struct is a Python list repr, scaled values are
-the scaled number). A recording appends to `data.csv` and writes the header only to a new or empty
+id. A cell is empty for `null`, else `str(value)` (a struct is a Python list repr, with an array member
+as a nested list, so the cell is quoted and stays one cell; scaled values are the scaled number). A recording appends to `data.csv` and writes the header only to a new or empty
 file. If the existing file's header differs from the current columns (the system changed), that
 file is rotated aside and a new `data.csv` is started, so one file never mixes two layouts.
 
@@ -198,8 +228,15 @@ file is rotated aside and a new `data.csv` is started, so one file never mixes t
 The UI shows every service from `serviceDefinitions`, in id order. Controls come from the model:
 
 - `send`: one SEND button. `text`: an input box (hint = input type) and SEND. `buttons`: one button
-  per option, visible text `"<LABEL> (<value>)"`.
-- Requests send the value as a string (`"1"`), as today.
+  per option, visible text `"<LABEL> (<value>)"`. `form`: one labelled input per struct member
+  (helper text = member type) and SEND. An array member takes comma-separated values; a `uint8`
+  array is a byte buffer and also takes `0x` hex (`0xdeadbeef`), needs 1 to N values, and values
+  left out at its end are sent as `0` (so a 3-byte value in a 768-byte field is typed as 3 bytes; a
+  blank one is an error, so SEND on an empty form cannot write N zeros). Other arrays need exactly
+  N values. Every member is checked against its type before anything is sent; an error shows under
+  its member and nothing is sent.
+- Requests send the value as a string (`"1"`), as today; a form sends an object of strings, with an
+  array member as a list of strings.
 - Confirm: a dialog names the service, method and value (`Send an empty value to …` for an empty
   text box); cancel sends nothing. A tap outside the dialog does nothing, so the second tap of a quick
   double tap cannot cancel the command unseen; only CANCEL, SEND or Escape close it. CANCEL and SEND stay
@@ -209,13 +246,16 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
   300 ms) is ignored: the flight software answers a mode it is already in with `false`, so the result would
   read `Rejected (false)` although the first command worked. Another option (ABORT right after another
   mode), or the same one tapped again later (a retry), is sent at once.
-- Results: the decoded value; `false` shows as `Rejected (false)` in red; a 502 with `"sent": true`
+- Results: the decoded value; a struct result shows as `name: value` pairs, an array member as its
+  first 8 values and its length (`value: [0, 1, 2, 3, 4, 5, 6, 7, … (768 values)]`), with an ALL
+  button that opens a dialog with every value as selectable text; `false` shows as `Rejected (false)` in red; a 502 with `"sent": true`
   shows `Sent, reply unreadable`; 503 shows `Not sent (ECU offline)`; 504 shows `Sent, not confirmed`;
   other failures show `Error`.
 - Read-only (spectator) mode hides every method control.
 - Events show the last value divided by nothing (the backend scales), then `unit` if set, with a
   `smoothing`-sample moving average if set. Scalars are rounded to two decimals; struct fields are shown as
-  received, unrounded (a GPS coordinate rounded to two decimals is off by about a kilometre).
+  received, unrounded (a GPS coordinate rounded to two decimals is off by about a kilometre), an array
+  member shortened as for results.
 - The backend forgets every event value of an ECU that stops offering its service (a StopOffer, or no offer
   within the SD TTL), so the UI shows `-` and the CSV an empty cell instead of the last value as if live.
   A StopOffer clears the values at once, even if a new offer follows directly. An ECU that goes away without one
@@ -239,9 +279,11 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
   keep their last value while the ECU offers.
 - Stable identifiers (tests depend on them): keys `service-card-<Service>`,
   `method-<Service>-<Method>`, `btn-<Service>-<Method>-<suffix>` where suffix is `send` or the
-  option label lowercased with spaces as `-`, `input-…`, `result-…`, `event-<Service>-<Event>`,
+  option label lowercased with spaces as `-`, `input-…` (a form member: `input-<Service>-<Method>-<member>`), `result-…` (for a shortened
+  struct result also `result-all-…`, the dialog `result-dialog-…`, its text `result-full-…` and
+  `result-close-…`), `event-<Service>-<Event>`,
   `event-value-…`, `event-offline-…`; semantics `Service <Service>`,
-  `<Service> <Method> <LABEL>`, `<Service> <Method> result: <r>`, `<Service> <Event>: <v>`.
+  `<Service> <Method> <LABEL>`, `<Service> <Method> <member> input`, `<Service> <Method> result: <r>`, `<Service> <Event>: <v>`.
 
 ## nginx
 
@@ -261,6 +303,10 @@ Nothing about nginx is generated.
   `lint`, the Flutter job and `nginx-validate` do not need it.
 - `make generate-check` and the unit tests run in `python-unit`. The integration job also runs the
   wire contract, `pytest tests/contract -m contract`.
+- The integration and web E2E suites call every method in the manifest: each option, SEND, `1`
+  in a text box, and `1` in every member of a form (a `uint8` array typed as `1`, so zero-filled),
+  and expect the simulator's reply (`true` for bool, zeros for a struct result). A definition with
+  an array field runs on the built-in simulator, because `srp-simulations` cannot load one yet.
 - `ruff` and `mypy` are pinned in `requirements-dev.txt`.
 - `regenerate.yml` (on `workflow_dispatch`, a daily schedule and `repository_dispatch`) bumps the
   submodule to upstream master, runs `make generate`, runs the unit tests, and keeps one PR from

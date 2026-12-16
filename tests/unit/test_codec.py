@@ -8,7 +8,7 @@ import pytest
 
 from codegen.model import MethodSpec, load_manifest
 from codegen.overlay import Option
-from proxy.app.codec import Codec, CodecError, InputError, parse_argument
+from proxy.app.codec import Codec, CodecError, InputError
 from tests.manifest_helpers import MANIFEST_PATH
 
 pytestmark = pytest.mark.unit
@@ -56,7 +56,7 @@ def test_should_accept_the_value_when_it_is_an_allowed_form_of_the_input_type(in
     method = make_method(in_type)
 
     # when
-    value = parse_argument(method, {SLUG: raw})
+    value = make_codec().parse_argument(method, {SLUG: raw})
 
     # then
     assert (value, type(value)) == (expected, type(expected))
@@ -68,7 +68,7 @@ def test_should_return_none_when_a_void_method_gets_an_empty_body():
     expected = None
 
     # when
-    value = parse_argument(method, {})
+    value = make_codec().parse_argument(method, {})
 
     # then
     assert value == expected
@@ -80,7 +80,7 @@ def test_should_accept_the_value_when_it_matches_a_button_option():
     expected = 0
 
     # when
-    value = parse_argument(method, {SLUG: "0"})
+    value = make_codec().parse_argument(method, {SLUG: "0"})
 
     # then
     assert value == expected
@@ -119,7 +119,7 @@ def test_should_reject_the_value_when_it_is_not_an_allowed_form_of_the_input_typ
 
     # when
     with pytest.raises(InputError) as error:
-        parse_argument(method, {SLUG: raw})
+        make_codec().parse_argument(method, {SLUG: raw})
 
     # then
     assert str(error.value) == expected
@@ -142,7 +142,7 @@ def test_should_reject_the_body_when_its_keys_do_not_fit_the_method(in_type: str
 
     # when
     with pytest.raises(InputError) as error:
-        parse_argument(method, body)
+        make_codec().parse_argument(method, body)
 
     # then
     assert str(error.value) == expected
@@ -155,7 +155,7 @@ def test_should_reject_the_value_when_it_is_not_a_button_option():
 
     # when
     with pytest.raises(InputError) as error:
-        parse_argument(method, {SLUG: 7})
+        make_codec().parse_argument(method, {SLUG: 7})
 
     # then
     assert str(error.value) == expected
@@ -247,6 +247,143 @@ def test_should_raise_codec_error_when_the_payload_does_not_match_the_type(type_
     # when
     with pytest.raises(CodecError) as error:
         codec.decode(type_name, payload)
+
+    # then
+    assert str(error.value) == expected
+
+
+REFUEL = "RefuelRequestType"
+CONFIG_ENTRY = "EepromConfigEntry"
+CONFIG_VALUE_LENGTH = 768
+# The struct layouts of system_definition PRs 27 and 28, as the manifest spells them.
+ARRAY_STRUCTS = {
+    REFUEL: (("tank_id", "uint8"), ("target_value", "uint16")),
+    CONFIG_ENTRY: (
+        ("key", "uint16"),
+        ("type", "uint8"),
+        ("flags", "uint8"),
+        ("value_length", "uint16"),
+        ("value", f"uint8[{CONFIG_VALUE_LENGTH}]"),
+    ),
+    "Flags": (("armed", "bool[2]"), ("gain", "float32[2]")),
+}
+
+
+def make_array_codec() -> Codec:
+    return Codec(ARRAY_STRUCTS)
+
+
+def make_struct_method(in_type: str) -> MethodSpec:
+    return MethodSpec(name="SetValue", slug=SLUG, id=1, in_type=in_type, out_type="bool", control="form", confirm=False, options=())
+
+
+def make_config_entry(value: list[Any]) -> dict[str, Any]:
+    return {"key": 7, "type": 1, "flags": 0, "value_length": 3, "value": value}
+
+
+def test_should_pack_fields_in_order_little_endian_without_padding_when_encoding_a_struct_input():
+    # given
+    method = make_struct_method(REFUEL)
+    codec = make_array_codec()
+    expected = bytes.fromhex("01f401")
+
+    # when
+    payload = codec.encode(REFUEL, codec.parse_argument(method, {SLUG: {"tank_id": 1, "target_value": 500}}))
+
+    # then
+    assert payload == expected
+
+
+def test_should_write_the_array_elements_back_to_back_without_a_length_field_when_encoding_a_struct_with_an_array():
+    # given
+    method = make_struct_method(CONFIG_ENTRY)
+    codec = make_array_codec()
+    value = [0xAA, 0xBB, 0xCC] + [0] * (CONFIG_VALUE_LENGTH - 3)
+    expected = bytes.fromhex("070001000300aabbcc") + bytes(CONFIG_VALUE_LENGTH - 3)
+
+    # when
+    payload = codec.encode(CONFIG_ENTRY, codec.parse_argument(method, {SLUG: make_config_entry(value)}))
+
+    # then
+    assert payload == expected
+
+
+def test_should_decode_an_array_member_as_a_nested_list_when_a_struct_has_one():
+    # given
+    codec = make_array_codec()
+    payload = struct.pack("<2B2f", 1, 0, 1.5, -2.0)
+    expected = [[True, False], [1.5, -2.0]]
+
+    # when
+    decoded = codec.decode("Flags", payload)
+
+    # then
+    assert decoded == expected
+
+
+def test_should_read_back_the_same_value_when_a_struct_with_an_array_is_encoded_and_decoded():
+    # given
+    codec = make_array_codec()
+    value = [7, 1, 0, 3, list(range(256)) * 3]
+    expected = value
+
+    # when
+    decoded = codec.decode(CONFIG_ENTRY, codec.encode(CONFIG_ENTRY, value))
+
+    # then
+    assert decoded == expected
+
+
+@pytest.mark.parametrize(
+    ("in_type", "raw", "expected"),
+    [
+        pytest.param(
+            REFUEL,
+            [1, 500],
+            "setvalue: a RefuelRequestType must be a JSON object with the fields ['tank_id', 'target_value'], got a list of 2 values",
+            id="not-an-object",
+        ),
+        pytest.param(
+            REFUEL,
+            {"tank_id": 1},
+            "setvalue: a RefuelRequestType needs exactly the fields ['tank_id', 'target_value']; missing ['target_value'], unknown []",
+            id="missing-field",
+        ),
+        pytest.param(
+            REFUEL,
+            {"tank_id": 1, "target_value": 500, "speed": 2},
+            "setvalue: a RefuelRequestType needs exactly the fields ['tank_id', 'target_value']; missing [], unknown ['speed']",
+            id="unknown-field",
+        ),
+        pytest.param(REFUEL, {"tank_id": 256, "target_value": 500}, "setvalue.tank_id: 256 is not a uint8 (0 to 255)", id="out-of-range"),
+        pytest.param(REFUEL, {"tank_id": "one", "target_value": 500}, "setvalue.tank_id: 'one' is not an integer", id="not-a-number"),
+        pytest.param(
+            CONFIG_ENTRY,
+            make_config_entry([1, 2, 3]),
+            "setvalue.value: a uint8[768] must be a list of exactly 768 values, got a list of 3 values",
+            id="short-array",
+        ),
+        pytest.param(
+            CONFIG_ENTRY,
+            make_config_entry("0xaabbcc"),
+            "setvalue.value: a uint8[768] must be a list of exactly 768 values, got '0xaabbcc'",
+            id="array-as-text",
+        ),
+        pytest.param(
+            CONFIG_ENTRY,
+            make_config_entry([0] * 5 + [256] + [0] * (CONFIG_VALUE_LENGTH - 6)),
+            "setvalue.value[5]: 256 is not a uint8 (0 to 255)",
+            id="array-element-out-of-range",
+        ),
+    ],
+)
+def test_should_name_the_field_when_a_struct_input_is_wrong(in_type: str, raw: Any, expected: str):
+    # given
+    method = make_struct_method(in_type)
+
+    # when
+    with pytest.raises(InputError) as error:
+        make_array_codec().parse_argument(method, {SLUG: raw})
 
     # then
     assert str(error.value) == expected

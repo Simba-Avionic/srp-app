@@ -1,17 +1,20 @@
 """Full-stack Playwright E2E actuation tests verifying real UI clicks -> SOME/IP RPCs.
 
 Every case comes from the manifest: one per option of a ``buttons`` method, one SEND for
-``send`` and ``text`` methods. The commands in ``CONFIRMED_COMMANDS`` go through the confirm dialog.
+``send``, ``text`` and ``form`` methods. The commands in ``CONFIRMED_COMMANDS`` go through the confirm dialog.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 from playwright.sync_api import Locator, Page, Request, expect
 
+from codegen.definitions import split_field_type
+from tests import manifest_helpers
 from tests.e2e_web.conftest import (
     CONFIRM_CANCEL_LABEL,
     CONFIRM_SEND_LABEL,
@@ -34,6 +37,8 @@ pytestmark = [
 ]
 
 TEXT_CONTROL_SAMPLE = "1"
+# The UI shows this many leading values of an array (desktop/lib/utils/format_utils.dart shownArrayValues).
+SHOWN_ARRAY_VALUES = 8
 CONFIRM_DIALOG_TITLE = "Confirm command"
 RPC_CALL_LINE = re.compile(r"^.*\bcalled from\b.*$", re.MULTILINE)
 NO_REQUEST_WAIT_MS = 1_000
@@ -76,16 +81,31 @@ class ActuationActionCase:
     button_semantic_suffix: str
     sim_arg: str
     confirm: bool
+    form_body: dict[str, Any] | None = None
+    form_texts: tuple[tuple[str, str], ...] = ()
+    expected_result: Any = True
 
     @property
     def expected_http_path(self) -> str:
         return f"/{self.service_slug}/{self.method_slug}"
 
     @property
-    def expected_request_body(self) -> dict[str, str]:
+    def expected_request_body(self) -> dict[str, Any]:
         if self.control == "send":
             return {}
+        if self.form_body is not None:
+            return {self.method_slug: self.form_body}
         return {self.method_slug: self.sim_arg}
+
+    @property
+    def expected_result_text(self) -> str:
+        return _shown_value(self.expected_result, self.result_fields)
+
+    @property
+    def result_fields(self) -> list[str] | None:
+        method = next(method for method in manifest_helpers.service(self.service_name).methods if method.name == self.method_name)
+        fields = manifest_helpers.manifest().structs.get(method.out_type)
+        return None if fields is None else [name for name, _ in fields]
 
     @property
     def test_id(self) -> str:
@@ -97,17 +117,52 @@ class ActuationActionCase:
             return f"Send {self.service_name} {self.method_name}?"
         if self.control == "buttons":
             return f"Send {self.button_semantic_suffix} ({self.sim_arg}) to {self.service_name} {self.method_name}?"
+        if self.form_body is not None:
+            shown = _shown_value(list(self.form_body.values()), list(self.form_body))
+            return f"Send {{{shown}}} to {self.service_name} {self.method_name}?"
         return f"Send {self.sim_arg} to {self.service_name} {self.method_name}?"
+
+
+def _shown_value(value: Any, fields: list[str] | None) -> str:
+    """How the UI shows a value: a struct as ``name: value`` pairs with long arrays shortened."""
+    if fields is None:
+        return _shown_member(value)
+    return ", ".join(f"{name}: {_shown_member(member)}" for name, member in zip(fields, value, strict=True))
+
+
+def _shown_member(value: Any) -> str:
+    if isinstance(value, bool):
+        return str(value).lower()
+    if not isinstance(value, list):
+        return str(value)
+    shown = ", ".join(_shown_member(item) for item in value[:SHOWN_ARRAY_VALUES])
+    return f"[{shown}, … ({len(value)} values)]" if len(value) > SHOWN_ARRAY_VALUES else f"[{shown}]"
+
+
+def _form_texts(struct_name: str) -> tuple[tuple[str, str], ...]:
+    """What is typed into each member: 1, or for an array other than a uint8 byte buffer, 1 for every value."""
+    texts = []
+    for name, field_type in manifest_helpers.manifest().structs[struct_name]:
+        element, length = split_field_type(field_type)
+        typed_once = length is None or element == manifest_helpers.BYTE_ARRAY_ELEMENT
+        texts.append((name, TEXT_CONTROL_SAMPLE if typed_once else ", ".join([TEXT_CONTROL_SAMPLE] * length)))
+    return tuple(texts)
 
 
 def _build_actuation_cases() -> list[ActuationActionCase]:
     cases: list[ActuationActionCase] = []
     for service in UI_SERVICES:
         for method in service.methods:
+            form_body: dict[str, Any] | None = None
+            form_texts: tuple[tuple[str, str], ...] = ()
             if method.control == "buttons":
                 choices = [(option.label, str(option.value)) for option in method.options]
             elif method.control == "text":
                 choices = [(SEND_SUFFIX, TEXT_CONTROL_SAMPLE)]
+            elif method.control == "form":
+                form_body, form_log = manifest_helpers.form_sample(method.in_type)
+                form_texts = _form_texts(method.in_type)
+                choices = [(SEND_SUFFIX, form_log)]
             else:
                 choices = [(SEND_SUFFIX, "")]
             for suffix, sim_arg in choices:
@@ -121,6 +176,9 @@ def _build_actuation_cases() -> list[ActuationActionCase]:
                         button_semantic_suffix=suffix,
                         sim_arg=sim_arg,
                         confirm=(service.name, method.name, suffix) in CONFIRMED_COMMANDS,
+                        form_body=form_body,
+                        form_texts=form_texts,
+                        expected_result=manifest_helpers.simulator_reply(method.out_type),
                     )
                 )
     return cases
@@ -130,11 +188,16 @@ ALL_ACTUATION_CASES: list[ActuationActionCase] = _build_actuation_cases()
 SERVICES_WITH_METHODS: list[str] = list(dict.fromkeys(case.service_name for case in ALL_ACTUATION_CASES))
 
 
+def _type_into(page: Page, text_box: Locator, text: str) -> None:
+    text_box.scroll_into_view_if_needed(timeout=10_000)
+    type_into_text_box(page, text_box, text)
+
+
 def _prepare_click(page: Page, case: ActuationActionCase) -> Locator:
     if case.control == "text":
-        text_box = method_input(page, case.service_name, case.method_name)
-        text_box.scroll_into_view_if_needed(timeout=10_000)
-        type_into_text_box(page, text_box, case.sim_arg)
+        _type_into(page, method_input(page, case.service_name, case.method_name), case.sim_arg)
+    for member, text in case.form_texts:
+        _type_into(page, method_input(page, case.service_name, case.method_name, member), text)
     button = service_action_button(page, case.service_name, case.method_name, case.button_semantic_suffix)
     button.scroll_into_view_if_needed(timeout=10_000)
     expect(button).to_be_visible(timeout=10_000)
@@ -187,7 +250,9 @@ def _click_and_verify_actuation(
     assert resp.request.post_data_json == case.expected_request_body, (
         f"{case.test_id}: expected POST JSON {case.expected_request_body!r}, got {resp.request.post_data_json!r}"
     )
-    assert resp.json() == {"result": True}, f"{case.test_id}: expected JSON response {{'result': True}}, got {resp.json()!r}"
+    assert resp.json() == {"result": case.expected_result}, (
+        f"{case.test_id}: expected JSON response {{'result': {case.expected_result!r}}}, got {resp.json()!r}"
+    )
 
     e2e_stack.assert_exact_sim_rpc(
         sim_service=case.service_name,
@@ -197,7 +262,7 @@ def _click_and_verify_actuation(
         timeout=8.0,
     )
 
-    expect_method_result(page, case.service_name, case.method_name, "true", timeout=15_000)
+    expect_method_result(page, case.service_name, case.method_name, case.expected_result_text, timeout=15_000)
 
 
 @pytest.mark.parametrize("service_name", SERVICES_WITH_METHODS)

@@ -27,6 +27,7 @@ DEFINITION = {
                 "SetLevel": {"id": 4, "data_structure": {"in": {"type": "float32"}}},
                 "SetCount": {"id": 5, "data_structure": {"in": {"type": "uint64"}}},
                 "SetOffset": {"id": 6, "data_structure": {"in": {"type": "int64"}}},
+                "MoveTo": {"id": 7, "data_structure": {"in": {"type": "Point"}}},
             },
             "events": {
                 "newTemp": {"id": 0x8001, "data_structure": {"out": {"type": "int16"}}},
@@ -137,12 +138,12 @@ def make_buttons_overlay(method: str, *options: tuple[str, Any]) -> dict[str, An
         ),
         pytest.param(
             make_method_overlay("SetValve", {"control": "slider"}),
-            "services.Valves.methods.SetValve.control must be one of buttons, send, text, got 'slider'",
+            "services.Valves.methods.SetValve.control must be one of buttons, form, send, text, got 'slider'",
             id="unknown-control",
         ),
         pytest.param(
             make_method_overlay("SetValve", {"control": ["buttons"]}),
-            "services.Valves.methods.SetValve.control must be one of buttons, send, text, got ['buttons']",
+            "services.Valves.methods.SetValve.control must be one of buttons, form, send, text, got ['buttons']",
             id="list-control",
         ),
         pytest.param(
@@ -225,7 +226,7 @@ def test_should_name_the_file_and_path_when_the_overlay_is_malformed(tmp_path: P
         ),
         pytest.param(
             make_method_overlay("Nope", {}),
-            "services.Valves.methods.Nope: no such member (known: Reset, SetArmed, SetCount, SetLevel, SetOffset, SetValve)",
+            "services.Valves.methods.Nope: no such member (known: MoveTo, Reset, SetArmed, SetCount, SetLevel, SetOffset, SetValve)",
             id="unknown-method",
         ),
         pytest.param(
@@ -247,6 +248,21 @@ def test_should_name_the_file_and_path_when_the_overlay_is_malformed(tmp_path: P
             make_event_overlay("newPos", {"smoothing": 10}),
             "services.Valves.events.newPos.smoothing: needs a numeric event, got Point",
             id="smoothing-on-struct",
+        ),
+        pytest.param(
+            make_method_overlay("MoveTo", {"control": "text"}),
+            "services.Valves.methods.MoveTo.control: text needs a primitive input, got Point",
+            id="text-on-struct",
+        ),
+        pytest.param(
+            make_method_overlay("SetValve", {"control": "form"}),
+            "services.Valves.methods.SetValve.control: form needs a struct input, got uint8",
+            id="form-on-primitive",
+        ),
+        pytest.param(
+            make_method_overlay("Reset", {"control": "form"}),
+            "services.Valves.methods.Reset.control: form does not fit input type void",
+            id="form-on-void",
         ),
         pytest.param(
             make_method_overlay("SetValve", {"control": "send"}),

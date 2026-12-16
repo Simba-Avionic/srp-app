@@ -23,22 +23,26 @@ TEXT_CONTROL_SAMPLE = 1
 
 
 def _manifest_method_calls() -> list[Any]:
-    """One accepted call per option (buttons), one {} (send), one sample value (text), for every manifest method."""
+    """One accepted call per option (buttons), one {} (send), one sample value (text, form), for every manifest method."""
     calls = []
     for service in manifest_helpers.services_with_methods():
         for method in service.methods:
             path = f"/{service.slug}/{method.slug}"
             if method.control == "send":
-                values: list[tuple[str, Any]] = [("send", None)]
+                values: list[tuple[str, Any, str]] = [("send", None, "")]
             elif method.control == "buttons":
-                values = [(option.label, option.value) for option in method.options]
+                values = [(option.label, option.value, str(option.value)) for option in method.options]
+            elif method.control == "form":
+                values = [("form", *manifest_helpers.form_sample(method.in_type))]
             else:
-                values = [("text", TEXT_CONTROL_SAMPLE)]
-            for label, value in values:
+                values = [("text", TEXT_CONTROL_SAMPLE, str(TEXT_CONTROL_SAMPLE))]
+            expected_result = manifest_helpers.simulator_reply(method.out_type)
+            for label, value, arg in values:
                 payload = {} if value is None else {method.slug: value}
-                arg = "" if value is None else str(value)
                 calls.append(
-                    pytest.param(path, payload, service.name, method.name, arg, id=f"{service.name}.{method.name}-{label}")
+                    pytest.param(
+                        path, payload, service.name, method.name, arg, expected_result, id=f"{service.name}.{method.name}-{label}"
+                    )
                 )
     return calls
 
@@ -51,7 +55,7 @@ def _rpc_log_pattern(sim_service: str, sim_method: str, sim_arg: str = "") -> re
     )
 
 
-def _assert_strict_true_result(resp: httpx.Response, path: str, payload: dict[str, Any]) -> None:
+def _assert_result(resp: httpx.Response, path: str, payload: dict[str, Any], expected_result: Any = True) -> None:
     assert resp.status_code == 200, (
         f"POST {path} with {payload!r} returned {resp.status_code}: {resp.text}"
     )
@@ -59,6 +63,9 @@ def _assert_strict_true_result(resp: httpx.Response, path: str, payload: dict[st
     assert isinstance(body, dict) and set(body.keys()) == {"result"}, (
         f"Unexpected response shape for POST {path}: {body!r}"
     )
+    if expected_result is not True:
+        assert body["result"] == expected_result, f"Expected {expected_result!r} for POST {path}, got {body['result']!r}"
+        return
     assert type(body["result"]) is bool and body["result"] is True, (
         f"Expected strict JSON boolean true for POST {path}, got {body['result']!r} "
         f"(type={type(body['result']).__name__})"
@@ -72,8 +79,9 @@ async def _post_and_verify_rpc(
     sim_service: str,
     sim_method: str,
     sim_arg: str = "",
+    expected_result: Any = True,
 ) -> None:
-    """POST to an RPC endpoint, verify strict ``{"result": true}`` and exact single sim log."""
+    """POST to an RPC endpoint, verify the result (strict ``{"result": true}`` by default) and exact single sim log."""
     assert stack.sim.is_running, "Simulator process is not running before RPC"
     assert stack.backend.is_running, "Backend process is not running before RPC"
 
@@ -83,7 +91,7 @@ async def _post_and_verify_rpc(
     async with httpx.AsyncClient(base_url=stack.base_url, timeout=15.0) as client:
         resp = await client.post(path, json=payload)
 
-    _assert_strict_true_result(resp, path, payload)
+    _assert_result(resp, path, payload, expected_result)
 
     # await_log fails fast if simulator exited while waiting
     await stack.sim.await_log(pattern, timeout=5.0, start_offset=offset)
@@ -340,7 +348,7 @@ async def test_concurrent_rpc_calls_across_all_8_services_simultaneously(
         )
 
     for resp, (path, payload, *_) in zip(responses, calls):
-        _assert_strict_true_result(resp, path, payload)
+        _assert_result(resp, path, payload)
 
     patterns = [_rpc_log_pattern(svc, meth, arg) for _, _, svc, meth, arg in calls]
     for pattern in patterns:
@@ -408,7 +416,7 @@ async def test_concurrent_rpc_calls_multiplexed_on_same_service(
         )
 
     for resp, (path, payload, *_) in zip(responses, calls):
-        _assert_strict_true_result(resp, path, payload)
+        _assert_result(resp, path, payload)
 
     patterns = [_rpc_log_pattern(svc, meth, arg) for _, _, svc, meth, arg in calls]
     for pattern in patterns:
@@ -423,7 +431,7 @@ async def test_concurrent_rpc_calls_multiplexed_on_same_service(
         )
 
 
-@pytest.mark.parametrize("path, payload, sim_service, sim_method, sim_arg", _manifest_method_calls())
+@pytest.mark.parametrize("path, payload, sim_service, sim_method, sim_arg, expected_result", _manifest_method_calls())
 async def test_every_manifest_method_and_option_reaches_the_ecu(
     live_someip_stack: LiveSomeIpStack,
     path: str,
@@ -431,6 +439,7 @@ async def test_every_manifest_method_and_option_reaches_the_ecu(
     sim_service: str,
     sim_method: str,
     sim_arg: str,
+    expected_result: Any,
 ) -> None:
     """Routes come from the definition: a method added upstream (e.g. FcRadioService GSE valves) is callable."""
     await _post_and_verify_rpc(
@@ -440,4 +449,5 @@ async def test_every_manifest_method_and_option_reaches_the_ecu(
         sim_service=sim_service,
         sim_method=sim_method,
         sim_arg=sim_arg,
+        expected_result=expected_result,
     )

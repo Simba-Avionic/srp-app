@@ -21,9 +21,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from codegen.definitions import split_field_type  # noqa: E402
 from tests.conftest import LiveSomeIpStack, start_live_someip_stack  # noqa: E402
 from tests.harness import find_system_definition_dir  # noqa: E402
-from tests.manifest_helpers import raw_payload_type, read_raw_definition  # noqa: E402
+from tests.manifest_helpers import form_sample, raw_payload_type, read_raw_definition  # noqa: E402
 
 _LOG = logging.getLogger(__name__)
 
@@ -148,7 +149,7 @@ def _build_scenario(definition: dict[str, Any]) -> dict[str, list[dict[str, Any]
         entries = [
             {
                 "event": event_name,
-                "value": _event_value(raw_payload_type(event, "out"), definition["structs"], event_index),
+                "value": event_value(raw_payload_type(event, "out"), definition["structs"], event_index),
                 "seconds_after_start": SCENARIO_START_S,
             }
             for event_index, (event_name, event) in enumerate(sorted(body.get("events", {}).items()))
@@ -158,7 +159,7 @@ def _build_scenario(definition: dict[str, Any]) -> dict[str, list[dict[str, Any]
     return scenario
 
 
-def _event_value(type_name: str, structs: dict[str, tuple[tuple[str, str], ...]], event_index: int) -> Any:
+def event_value(type_name: str, structs: dict[str, tuple[tuple[str, str], ...]], event_index: int) -> Any:
     fields = structs.get(type_name)
     if fields is None:
         return _sample_value(type_name, event_index, 0)
@@ -166,6 +167,9 @@ def _event_value(type_name: str, structs: dict[str, tuple[tuple[str, str], ...]]
 
 
 def _sample_value(type_name: str, event_index: int, field_index: int) -> Any:
+    element, length = split_field_type(type_name)
+    if length is not None:
+        return [_sample_value(element, event_index, field_index)] * length
     base = EVENT_BASE_VALUES[type_name]
     if isinstance(base, bool):
         return (event_index + field_index) % 2 == 0
@@ -214,7 +218,7 @@ async def _record_rest(stack: LiveSomeIpStack, definition: dict[str, Any]) -> di
             sd_method = methods_by_path.get(path)
             in_type = sd_method["in_type"] if sd_method else "void"
             field = path.rsplit("/", 1)[-1]
-            valid_body = {} if in_type == "void" else {field: METHOD_ARGUMENTS[in_type]}
+            valid_body = {} if in_type == "void" else {field: method_argument(in_type)}
             malformed_body = {VOID_MALFORMED_FIELD if in_type == "void" else field: MALFORMED_VALUE}
             for kind, body in (("valid", valid_body), ("malformed", malformed_body)):
                 call = await _post_and_capture(client, stack, path, body)
@@ -227,6 +231,10 @@ async def _record_rest(stack: LiveSomeIpStack, definition: dict[str, Any]) -> di
         "sd_methods_without_route": sorted(set(methods_by_path) - set(rpc_paths)),
         "routes_without_sd_method": sorted(set(rpc_paths) - set(methods_by_path)),
     }
+
+
+def method_argument(in_type: str) -> Any:
+    return METHOD_ARGUMENTS[in_type] if in_type in METHOD_ARGUMENTS else form_sample(in_type)[0]
 
 
 def _sd_methods_by_path(definition: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -433,7 +441,7 @@ async def _record_offline(stack: LiveSomeIpStack, definition: dict[str, Any], rp
     offline_routes = [path for path in rpc_routes if methods_by_path.get(path, {}).get("service") != OFFLINE_ONLY_SERVICE]
     path = offline_routes[0]
     in_type = methods_by_path[path]["in_type"] if path in methods_by_path else "void"
-    body = {} if in_type == "void" else {path.rsplit("/", 1)[-1]: METHOD_ARGUMENTS[in_type]}
+    body = {} if in_type == "void" else {path.rsplit("/", 1)[-1]: method_argument(in_type)}
     async with httpx.AsyncClient(base_url=stack.base_url, timeout=HTTP_TIMEOUT_S) as client:
         started = time.monotonic()
         call = await _post_and_capture(client, stack, path, body)

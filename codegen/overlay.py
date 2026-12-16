@@ -9,7 +9,8 @@ from codegen.definitions import DefinitionError, check_keys, read_json, require_
 CONTROL_SEND = "send"
 CONTROL_TEXT = "text"
 CONTROL_BUTTONS = "buttons"
-CONTROLS = frozenset({CONTROL_SEND, CONTROL_TEXT, CONTROL_BUTTONS})
+CONTROL_FORM = "form"
+CONTROLS = frozenset({CONTROL_SEND, CONTROL_TEXT, CONTROL_BUTTONS, CONTROL_FORM})
 TOP_KEYS = frozenset({"client_port_base", "known_definition_defects", "services"})
 SERVICE_KEYS = frozenset({"methods", "events"})
 METHOD_KEYS = frozenset({"control", "options", "confirm"})

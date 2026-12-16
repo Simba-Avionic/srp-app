@@ -461,9 +461,10 @@ def confirm_dialog_button(page: Page, label: str) -> Locator:
     return page.get_by_role("button", name=label, exact=True)
 
 
-def method_input(page: Page, service_name: str, method_name: str) -> Locator:
-    """The input box of a ``text`` control."""
-    return page.get_by_role("textbox", name=f"{service_name} {method_name} input")
+def method_input(page: Page, service_name: str, method_name: str, member: str | None = None) -> Locator:
+    """The input box of a ``text`` control, or of one member of a ``form`` control."""
+    name = f"{service_name} {method_name} input" if member is None else f"{service_name} {method_name} {member} input"
+    return page.get_by_role("textbox", name=name)
 
 
 def expect_event_value(

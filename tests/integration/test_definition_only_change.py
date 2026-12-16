@@ -60,6 +60,12 @@ STRUCT_EVENT_INPUT: dict[str, Any] = {
 STRUCT_EVENT_EXPECTED: list[Any] = [-42, 51234, 12.375, True]
 STRUCT_METHOD_EXPECTED: list[Any] = [0, 0, 0.0, False]
 
+ARRAY_PROOF_SERVICE = "ArrayProofService"
+ARRAY_PROOF_SERVICE_ID = 0x0FA3
+ARRAY_PROOF_EVENT = "blobEvent"
+ARRAY_EVENT_INPUT: dict[str, Any] = {"length": 2, "data": [9, 8, 0, 0]}
+ARRAY_EVENT_EXPECTED: list[Any] = [2, [9, 8, 0, 0]]
+
 
 def make_proof_service_definition() -> dict[str, Any]:
     return {
@@ -149,6 +155,32 @@ def make_struct_proof_service_definition() -> dict[str, Any]:
                         "data_structure": {"out": {"type": STRUCT_PROOF_TYPE}},
                     }
                 },
+            }
+        },
+    }
+
+
+def make_array_proof_service_definition() -> dict[str, Any]:
+    """Shaped like system_definition PRs 27 and 28: a struct input, a fixed-length array, a struct result."""
+    return {
+        "include": [],
+        "package": "srp.mw",
+        "data_structure": {
+            "ProofRequest": {"tank_id": "uint8", "target_value": "uint16"},
+            "ProofConfigEntry": {"key": "uint16", "value": ["uint8", 4]},
+            "ProofConfigResponse": {"status": "uint8", "value": ["uint8", 4]},
+            "ProofBlob": {"length": "uint8", "data": ["uint8", 4]},
+        },
+        "someip": {
+            ARRAY_PROOF_SERVICE: {
+                "service_id": ARRAY_PROOF_SERVICE_ID,
+                "major_version": 1,
+                "minor_version": 0,
+                "methods": {
+                    "StartRefueling": {"id": 1, "data_structure": {"in": {"type": "ProofRequest"}, "out": {"type": "bool"}}},
+                    "SetConfig": {"id": 2, "data_structure": {"in": {"type": "ProofConfigEntry"}, "out": {"type": "ProofConfigResponse"}}},
+                },
+                "events": {ARRAY_PROOF_EVENT: {"id": 0x8001, "data_structure": {"out": {"type": "ProofBlob"}}}},
             }
         },
     }
@@ -403,6 +435,71 @@ async def test_should_serve_custom_struct_event_and_method_output_when_only_defi
         "socketio_value": socketio_value,
         "rest_reply": rest_reply,
         "ecu_call": ecu_call,
+        "csv_value": csv_value,
+    }
+
+    # then
+    assert observed == expected
+
+
+async def test_should_send_struct_inputs_and_stream_arrays_when_only_the_definition_declares_them(
+    repo_root: Path,
+    system_definition_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sim_factory: Callable[..., SrpSimulatorProcess],
+    backend_factory: Callable[..., SrpBackendProcess],
+) -> None:
+    # given
+    app_root, definition_root = make_regenerated_copy(
+        repo_root,
+        system_definition_dir,
+        tmp_path,
+        extra_definitions={"array_proof_service/service.json": make_array_proof_service_definition()},
+    )
+    monkeypatch.setenv("SRP_USE_BUILTIN_SIMULATOR", "1")
+    monkeypatch.setenv("SYSTEM_DEFINITION_DIR", str(definition_root))
+    scenario = {ARRAY_PROOF_SERVICE: [{"event": ARRAY_PROOF_EVENT, "value": ARRAY_EVENT_INPUT, "seconds_after_start": EVENT_DELAY_S}]}
+    sim = sim_factory(scenario=scenario)
+    backend = backend_factory(app_root=app_root)
+    service_slug = ARRAY_PROOF_SERVICE.lower()
+    payload_pattern = re.compile(r"(?:StartRefueling|SetConfig) payload [0-9a-f]*$", re.MULTILINE)
+    expected = {
+        "refuel_reply": (httpx.codes.OK, {"result": True}),
+        "refuel_wire": "StartRefueling payload 01f401",
+        "config_reply": (httpx.codes.OK, {"result": [0, [0, 0, 0, 0]]}),
+        "config_wire": "SetConfig payload 0700aabbcc00",
+        "bad_config_reply": (
+            httpx.codes.UNPROCESSABLE_ENTITY,
+            {"error": "setconfig.value: a uint8[4] must be a list of exactly 4 values, got a list of 3 values"},
+        ),
+        "socketio_value": ARRAY_EVENT_EXPECTED,
+        "csv_value": str(ARRAY_EVENT_EXPECTED),
+    }
+
+    # when
+    offset = sim.log_offset()
+    refuel_reply = await call_method_over_rest(
+        backend.base_url, f"/{service_slug}/startrefueling", {"startrefueling": {"tank_id": 1, "target_value": 500}}
+    )
+    refuel_wire = await find_ecu_call(sim, offset, payload_pattern)
+    offset = sim.log_offset()
+    config_reply = await call_method_over_rest(
+        backend.base_url, f"/{service_slug}/setconfig", {"setconfig": {"key": "7", "value": ["170", 187, 204, 0]}}
+    )
+    config_wire = await find_ecu_call(sim, offset, payload_pattern)
+    bad_config_reply = await call_method_over_rest(
+        backend.base_url, f"/{service_slug}/setconfig", {"setconfig": {"key": 7, "value": [1, 2, 3]}}
+    )
+    socketio_value = await read_event_over_socketio(backend.base_url, f"/{service_slug}", ARRAY_PROOF_EVENT.lower())
+    csv_value = await record_csv_value(backend.base_url, f"{service_slug}_{ARRAY_PROOF_EVENT.lower()}")
+    observed = {
+        "refuel_reply": refuel_reply,
+        "refuel_wire": refuel_wire,
+        "config_reply": config_reply,
+        "config_wire": config_wire,
+        "bad_config_reply": bad_config_reply,
+        "socketio_value": socketio_value,
         "csv_value": csv_value,
     }
 

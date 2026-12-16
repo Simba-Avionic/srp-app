@@ -47,6 +47,12 @@ MAX_JSON_DEPTH = 32
 JSON_TOO_DEEP = "the JSON nests too deeply"
 JSON_DEPTH_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|([{}[\]])', re.DOTALL)
 NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+# A struct field written as [primitive, length] is a fixed-length array; the manifest spells its type "uint8[768]".
+ARRAY_TYPE = re.compile(r"(?P<element>[a-z0-9]+)\[(?P<length>[0-9]+)\]")
+ARRAY_FORM_ITEMS = 2
+MIN_ARRAY_LENGTH = 1
+# A bound against typos: no SOME/IP message over UDP holds more elements than this.
+MAX_ARRAY_LENGTH = 65_535
 # Paths the web build serves or the backend owns; a service slug equal to one would be shadowed.
 # Names with a dot (index.html, socket.io, ...) are already ruled out by NAME_PATTERN.
 RESERVED_SERVICE_SLUGS = frozenset({"admin", "save", "assets", "icons", "canvaskit", "docs", "redoc"})
@@ -102,6 +108,17 @@ class Definitions:
 
 def slug(name: str) -> str:
     return name.lower()
+
+
+def array_type(element: str, length: int) -> str:
+    return f"{element}[{length}]"
+
+
+def split_field_type(type_name: str) -> tuple[str, int | None]:
+    match = ARRAY_TYPE.fullmatch(type_name)
+    if match is None:
+        return type_name, None
+    return match["element"], int(match["length"])
 
 
 def csv_column(service_name: str, event_name: str) -> str:
@@ -261,6 +278,8 @@ class _Reader:
 
     def _field_type(self, field: str, type_: Any, where: str, dotted: str) -> str:
         _check_name(field, where, dotted)
+        if isinstance(type_, list):
+            return _array_field_type(type_, where, dotted)
         short = _short_type(require_text(type_, where, dotted))
         if short not in PRIMITIVES:
             raise DefinitionError(f"{where}: {dotted}: type {short!r} is not a primitive")
@@ -332,6 +351,16 @@ class _Reader:
 def _check_name(name: str, where: str, dotted: str) -> None:
     if not NAME_PATTERN.fullmatch(name):
         raise DefinitionError(f"{where}: {dotted}: name must match {NAME_PATTERN.pattern}")
+
+
+def _array_field_type(form: list[Any], where: str, dotted: str) -> str:
+    if len(form) != ARRAY_FORM_ITEMS:
+        raise DefinitionError(f"{where}: {dotted} must be [element type, length], got {form!r}")
+    element = _short_type(require_text(form[0], where, f"{dotted}[0]"))
+    if element not in PRIMITIVES:
+        raise DefinitionError(f"{where}: {dotted}[0]: array element type {element!r} is not a primitive")
+    length = require_integer(form[1], where, f"{dotted}[1]", MIN_ARRAY_LENGTH, MAX_ARRAY_LENGTH)
+    return array_type(element, length)
 
 
 def _short_type(name: str) -> str:

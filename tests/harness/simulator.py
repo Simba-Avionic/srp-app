@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import json
+import logging
 import os
 import re
 import signal
@@ -14,6 +15,8 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _LOG_TAIL_LIMIT = 8192
@@ -156,6 +159,26 @@ def find_system_definition_dir() -> Path | None:
     return None
 
 
+def _find_array_field(system_def_dir: Path) -> str | None:
+    # srp-simulations (checked at fa21a35) packs every struct field with one struct format
+    # code and crashes on a fixed-length array field ([type, N]), so such a definition runs
+    # on the built-in simulator, which reads it through codegen.definitions.
+    someip_dir = system_def_dir / "someip"
+    if not someip_dir.is_dir():
+        return None
+    for json_path in sorted(someip_dir.rglob("*.json")):
+        try:
+            doc = json.loads(json_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        structs = doc.get("data_structure", {}) if isinstance(doc, dict) else {}
+        for struct_name, fields in structs.items() if isinstance(structs, dict) else ():
+            for field_name, type_ in fields.items() if isinstance(fields, dict) else ():
+                if isinstance(type_, list):
+                    return f"{json_path}: data_structure.{struct_name}.{field_name}"
+    return None
+
+
 def _count_defined_services(system_def_dir: Path | None) -> int:
     if system_def_dir is None:
         raise FileNotFoundError("Could not locate system_definition directory to determine expected SOME/IP services.")
@@ -208,9 +231,19 @@ class SrpSimulatorProcess:
             "true",
             "yes",
         }
-        self._use_builtin = force_builtin or not is_modern_srp_simulations(resolved_sim_dir)
+        srp_simulations_usable = resolved_sim_dir is not None and is_modern_srp_simulations(resolved_sim_dir)
+        array_field = None
+        if srp_simulations_usable and not force_builtin and resolved_sim_dir is not None:
+            array_field = _find_array_field(resolved_sim_dir.parent / "system_definition")
+        if array_field is not None:
+            logger.warning(
+                "srp-simulations at %s cannot load the fixed-length array field %s; using the built-in simulator",
+                resolved_sim_dir,
+                array_field,
+            )
+        self._use_builtin = force_builtin or not srp_simulations_usable or array_field is not None
         # The built-in simulator is our own reading of system_definition; in CI it would hide a mismatch with the real one.
-        if self._use_builtin and not force_builtin and os.environ.get("CI", "").strip().lower() == "true":
+        if not srp_simulations_usable and not force_builtin and os.environ.get("CI", "").strip().lower() == "true":
             raise RuntimeError(
                 "CI=true needs the schema-driven srp-simulations (app/main.py and app/boards.py), "
                 f"but got {resolved_sim_dir}. Point SRP_SIMULATIONS_DIR at a current checkout, "

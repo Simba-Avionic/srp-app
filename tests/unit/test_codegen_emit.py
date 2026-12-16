@@ -78,3 +78,45 @@ const List<ServiceDef> serviceDefinitions = [
 
     # then
     assert dart == expected
+
+
+def test_should_list_the_input_members_and_result_field_names_when_a_method_takes_and_returns_structs(tmp_path: Path):
+    # given
+    definition = {
+        "data_structure": {
+            "ConfigEntry": {"key": "uint16", "value": ["uint8", 768]},
+            "ConfigStatus": {"status": "uint8"},
+        },
+        "someip": {
+            "Eeprom": {
+                "service_id": 560,
+                "methods": {"SetConfig": {"id": 2, "data_structure": {"in": {"type": "ConfigEntry"}, "out": {"type": "ConfigStatus"}}}},
+            }
+        },
+    }
+    root = tmp_path / "someip"
+    root.mkdir()
+    (root / "eeprom.json").write_text(json.dumps(definition), encoding="utf-8")
+    overlay = tmp_path / "srp_app.json"
+    overlay.write_text("{}", encoding="utf-8")
+    manifest = build_manifest(load_definitions(root), load_overlay(overlay), COMMIT)
+    expected = """      MethodDef(
+        name: "SetConfig",
+        slug: "setconfig",
+        inType: "ConfigEntry",
+        control: MethodControl.form,
+        confirm: false,
+        options: [],
+        inFields: [
+          FieldDef(name: "key", type: "uint16", length: null),
+          FieldDef(name: "value", type: "uint8", length: 768),
+        ],
+        resultFields: ["status"],
+      ),
+"""
+
+    # when
+    dart = render_dart(manifest)
+
+    # then
+    assert dart[dart.index("      MethodDef(") : dart.index("    ],\n    events:")] == expected

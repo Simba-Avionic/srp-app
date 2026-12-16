@@ -77,34 +77,17 @@ def test_should_use_the_lowest_event_id_as_eventgroup_when_the_service_has_event
     assert {service.name: service.eventgroup_id for service in manifest.services} == expected
 
 
-def test_should_default_to_send_for_void_input_and_text_otherwise_when_the_overlay_names_no_control(tmp_path: Path):
+def test_should_default_to_send_for_void_text_for_primitive_and_form_for_struct_input_when_the_overlay_names_no_control(tmp_path: Path):
     # given
-    files = {"a.json": {"someip": {"S": make_service(600, methods={"Go": make_method(1, "void"), "Set": make_method(2, "int16")})}}}
-    expected = {"Go": "send", "Set": "text"}
+    methods = {"Go": make_method(1, "void"), "Set": make_method(2, "int16"), "Move": make_method(3, "Point")}
+    files = {"a.json": {"data_structure": {"Point": {"x": "float32"}}, "someip": {"S": make_service(600, methods=methods)}}}
+    expected = {"Go": "send", "Set": "text", "Move": "form"}
 
     # when
     manifest = make_manifest(tmp_path, files)
 
     # then
     assert {method.name: method.control for method in manifest.services[0].methods} == expected
-
-
-def test_should_refuse_a_method_when_its_input_is_a_struct(tmp_path: Path):
-    # given
-    files = {
-        "a.json": {
-            "data_structure": {"Point": {"x": "float32"}},
-            "someip": {"S": make_service(600, methods={"Move": make_method(1, "Point")})},
-        }
-    }
-    expected = f"{tmp_path / OVERLAY_NAME}: services.S.methods.Move.control: text needs a primitive input, got Point"
-
-    # when
-    with pytest.raises(ManifestError) as error:
-        make_manifest(tmp_path, files)
-
-    # then
-    assert str(error.value) == expected
 
 
 def test_should_write_sorted_keys_two_space_indent_and_a_trailing_newline_when_dumping(tmp_path: Path):

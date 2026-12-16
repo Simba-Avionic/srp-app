@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import threading
 import time
@@ -209,3 +211,26 @@ async def test_should_keep_the_csv_lock_until_the_write_ends_when_the_writer_is_
 
     # then
     assert written_before_lock == expected
+
+
+async def test_should_write_a_struct_with_an_array_as_one_quoted_cell_when_an_event_carries_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # given
+    make_csv_dir(monkeypatch, tmp_path, None)
+    value = [2, [9, 8, 0]]
+    monkeypatch.setattr(router, "_data_columns", [("eepromservice_blob", lambda: value)])
+    monkeypatch.setattr(router, "header", ["timestamp", "eepromservice_blob"])
+    expected = [["timestamp", "eepromservice_blob"], "[2, [9, 8, 0]]"]
+
+    # when
+    first_row = await anext(router.sample_rows())
+
+    async def one_row() -> AsyncIterator[list[str]]:
+        yield first_row
+
+    await router.save_to_csv(one_row())
+    rows = list(csv.reader(io.StringIO((tmp_path / "data.csv").read_text(encoding="utf-8"))))
+
+    # then
+    assert [rows[0], rows[1][1]] == expected

@@ -3,11 +3,11 @@ from __future__ import annotations
 import math
 import re
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from typing import Any
 
-from codegen.definitions import BOOL, BYTE_ORDER, FLOAT_TYPES, INTEGER_RANGES, PRIMITIVE_FORMATS, VOID
+from codegen.definitions import BOOL, BYTE_ORDER, FLOAT_TYPES, INTEGER_RANGES, PRIMITIVE_FORMATS, VOID, split_field_type
 from codegen.model import MethodSpec, check_value
 from codegen.overlay import CONTROL_BUTTONS
 
@@ -34,11 +34,11 @@ class Codec:
         self._structs = structs
 
     def encode(self, type_name: str, value: Any) -> bytes:
-        if type_name == VOID:
-            return b""
+        field_types = self._field_types(type_name)
         try:
-            return _layout((type_name,)).pack(value)
-        except (struct.error, OverflowError, TypeError) as error:
+            values = () if type_name == VOID else (value,) if type_name in PRIMITIVE_FORMATS else tuple(value)
+            return _layout(field_types).pack(*_flattened(field_types, values))
+        except (struct.error, OverflowError, TypeError, ValueError) as error:
             raise CodecError(f"cannot encode {value!r} as {type_name}: {error}") from error
 
     def decode(self, type_name: str, payload: bytes) -> Any:
@@ -46,28 +46,84 @@ class Codec:
         layout = _layout(field_types)
         if len(payload) != layout.size:
             raise CodecError(f"{type_name} needs {layout.size} bytes, got {len(payload)}: {payload.hex()}")
-        fields = zip(field_types, layout.unpack(payload), strict=True)
-        values = [_decoded(field_type, value, type_name, payload) for field_type, value in fields]
+        flat = iter(layout.unpack(payload))
+        values = [_decoded_field(field_type, flat, type_name, payload) for field_type in field_types]
         if type_name == VOID:
             return None
         if type_name in PRIMITIVE_FORMATS:
             return values[0]
         return values
 
+    def parse_argument(self, method: MethodSpec, body: object) -> Any:
+        if not isinstance(body, dict):
+            raise InputError(f"{method.slug}: the body must be a JSON object, got {body!r}")
+        if method.in_type == VOID:
+            if body:
+                raise InputError(f"{method.slug} takes no input; send {{}}, got keys {sorted(body)}")
+            return None
+        if list(body) != [method.slug]:
+            raise InputError(f"{method.slug}: the body must have exactly the key {method.slug!r}, got keys {sorted(body)}")
+        raw = body[method.slug]
+        if method.in_type not in PRIMITIVE_FORMATS:
+            return self._convert_struct(method.in_type, raw, method.slug)
+        value = _convert(method.in_type, raw, method.slug)
+        _check_option(method, value)
+        return value
+
     def _field_types(self, type_name: str) -> tuple[str, ...]:
         if type_name == VOID:
             return ()
         if type_name in PRIMITIVE_FORMATS:
             return (type_name,)
+        return tuple(field_type for _, field_type in self._fields(type_name))
+
+    def _fields(self, type_name: str) -> Sequence[tuple[str, str]]:
         fields = self._structs.get(type_name)
         if fields is None:
             raise CodecError(f"unknown type {type_name!r}")
-        return tuple(field_type for _, field_type in fields)
+        return fields
+
+    def _convert_struct(self, type_name: str, raw: object, where: str) -> list[Any]:
+        fields = self._fields(type_name)
+        names = [name for name, _ in fields]
+        if not isinstance(raw, dict):
+            raise InputError(f"{where}: a {type_name} must be a JSON object with the fields {names}, got {_shortened(raw)}")
+        missing = [name for name in names if name not in raw]
+        unknown = sorted(set(raw) - set(names))
+        if missing or unknown:
+            raise InputError(f"{where}: a {type_name} needs exactly the fields {names}; missing {missing}, unknown {unknown}")
+        return [_convert_field(field_type, raw[name], f"{where}.{name}") for name, field_type in fields]
 
 
 def _layout(field_types: tuple[str, ...]) -> struct.Struct:
-    formats = (WIRE_BOOL_FORMAT if field_type == BOOL else PRIMITIVE_FORMATS[field_type] for field_type in field_types)
-    return struct.Struct(BYTE_ORDER + "".join(formats))
+    return struct.Struct(BYTE_ORDER + "".join(_field_format(field_type) for field_type in field_types))
+
+
+def _field_format(field_type: str) -> str:
+    element, length = split_field_type(field_type)
+    element_format = WIRE_BOOL_FORMAT if element == BOOL else PRIMITIVE_FORMATS[element]
+    # A fixed-length array is its elements back to back, with no length field (as someipy's SomeIpFixedSizeArray).
+    return element_format if length is None else f"{length}{element_format}"
+
+
+def _flattened(field_types: tuple[str, ...], values: tuple[Any, ...]) -> list[Any]:
+    flat: list[Any] = []
+    for field_type, value in zip(field_types, values, strict=True):
+        _, length = split_field_type(field_type)
+        if length is None:
+            flat.append(value)
+        elif isinstance(value, list | tuple) and len(value) == length:
+            flat.extend(value)
+        else:
+            raise ValueError(f"{field_type} needs a list of exactly {length} values, got {_shortened(value)}")
+    return flat
+
+
+def _decoded_field(field_type: str, flat: Iterator[Any], type_name: str, payload: bytes) -> Any:
+    element, length = split_field_type(field_type)
+    if length is None:
+        return _decoded(element, next(flat), type_name, payload)
+    return [_decoded(element, next(flat), type_name, payload) for _ in range(length)]
 
 
 def _decoded(field_type: str, value: Any, type_name: str, payload: bytes) -> Any:
@@ -94,18 +150,20 @@ def _shortest_float32(value: float) -> float:
     return value
 
 
-def parse_argument(method: MethodSpec, body: object) -> Any:
-    if not isinstance(body, dict):
-        raise InputError(f"{method.slug}: the body must be a JSON object, got {body!r}")
-    if method.in_type == VOID:
-        if body:
-            raise InputError(f"{method.slug} takes no input; send {{}}, got keys {sorted(body)}")
-        return None
-    if list(body) != [method.slug]:
-        raise InputError(f"{method.slug}: the body must have exactly the key {method.slug!r}, got keys {sorted(body)}")
-    value = _convert(method.in_type, body[method.slug], method.slug)
-    _check_option(method, value)
-    return value
+def _convert_field(field_type: str, raw: object, where: str) -> Any:
+    element, length = split_field_type(field_type)
+    if length is None:
+        return _convert(element, raw, where)
+    if not isinstance(raw, list) or len(raw) != length:
+        raise InputError(f"{where}: a {field_type} must be a list of exactly {length} values, got {_shortened(raw)}")
+    return [_convert(element, item, f"{where}[{index}]") for index, item in enumerate(raw)]
+
+
+def _shortened(value: object) -> str:
+    # An array holds hundreds of values; an error message names how many, not all of them.
+    if isinstance(value, list | tuple):
+        return f"a list of {len(value)} values"
+    return repr(value)
 
 
 def _convert(type_name: str, raw: object, where: str) -> Any:

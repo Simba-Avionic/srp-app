@@ -24,6 +24,7 @@ from codegen.definitions import (
 )
 from codegen.overlay import (
     CONTROL_BUTTONS,
+    CONTROL_FORM,
     CONTROL_SEND,
     CONTROL_TEXT,
     MAX_PORT,
@@ -187,11 +188,13 @@ def _service(service: Service, overlay: ServiceOverlay, client_port: int, source
 
 
 def _method(method: Method, overlay: MethodOverlay, dotted: str) -> MethodSpec:
-    control = overlay.control or (CONTROL_SEND if method.in_type == VOID else CONTROL_TEXT)
+    control = overlay.control or _default_control(method.in_type)
     if (control == CONTROL_SEND) != (method.in_type == VOID):
         raise ManifestError(f"{dotted}.control: {control} does not fit input type {method.in_type}")
     if control in {CONTROL_TEXT, CONTROL_BUTTONS} and method.in_type not in PRIMITIVES:
         raise ManifestError(f"{dotted}.control: {control} needs a primitive input, got {method.in_type}")
+    if control == CONTROL_FORM and method.in_type in PRIMITIVES:
+        raise ManifestError(f"{dotted}.control: {control} needs a struct input, got {method.in_type}")
     for index, option in enumerate(overlay.options):
         where = f"{dotted}.options[{index}].value"
         try:
@@ -210,6 +213,14 @@ def _method(method: Method, overlay: MethodOverlay, dotted: str) -> MethodSpec:
         confirm=overlay.confirm,
         options=overlay.options,
     )
+
+
+def _default_control(in_type: str) -> str:
+    if in_type == VOID:
+        return CONTROL_SEND
+    if in_type in PRIMITIVES:
+        return CONTROL_TEXT
+    return CONTROL_FORM
 
 
 def _event(event: Event, overlay: EventOverlay, dotted: str) -> EventSpec:
