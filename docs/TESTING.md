@@ -170,6 +170,16 @@ Fixed by the generated rewrite, and now ordinary tests: fail-fast 503 for an off
 Services, methods and events come from `system_definition` and `srp_app.json` (see [codegen.md](codegen.md)); no test lists them by hand except where a literal is the point:
 
 - Unit: add a row to the table test in `tests/unit/test_codegen_*.py` for each new rule.
-- Integration and E2E: cases are built from `generated/system.json`, so a new method or event is covered automatically. `tests/e2e_web/test_live_telemetry_e2e.py` needs one expected rendered value per event (a test fails until it is added), and `E2E_TELEMETRY_SCENARIO` in `tests/e2e_web/conftest.py` needs a value for it.
+- Integration and E2E: cases are built from `generated/system.json`, so a new method or event is covered automatically. The live telemetry integration test sends a generated value for any event that `HAND_WRITTEN_TELEMETRY_SCENARIO` does not list and checks the value served for every event. `tests/e2e_web/test_live_telemetry_e2e.py` needs one expected rendered value per event (a test fails until it is added), and `E2E_TELEMETRY_SCENARIO` in `tests/e2e_web/conftest.py` needs a value for it.
 - Safety-relevant overlay content is written out as literals so a change to `srp_app.json` cannot quietly weaken it: the confirmed commands (`CONFIRMED_COMMANDS` in `tests/e2e_web/test_actuation_controls_e2e.py`) and the scaled values in `tests/integration/test_socketio_events_someip.py`.
 - Rebuild the web bundle (`make build-web-e2e`) before running the E2E suite.
+
+### What a definition change needs from a person
+
+`make generate`, `make generate-check`, the Flutter checks and the web build need no edits for any of the changes below. What fails until a person edits test data:
+
+| Change | Fails until edited | What to edit |
+|---|---|---|
+| New service, method or event | Wire contract (`rest`, `socketio`, `save`); E2E `test_every_manifest_event_has_a_telemetry_expectation` | Re-record the goldens (`python -m tests.contract.record`) and review the diff; add the event to `E2E_TELEMETRY_SCENARIO` and `LIVE_TELEMETRY_EXPECTATIONS`. |
+| Rename of an event or a struct field | Unit `test_should_name_only_defined_events_and_struct_fields_when_a_test_scenario_is_written_by_hand`, which names each scenario entry that still uses the old name; the live tests that wait for that event; wire contract | Rename it in the scenarios the unit test names, then re-record the goldens. |
+| New type for an existing event or field | The live tests and the E2E render that pin its value; wire contract (`socketio`) | Change the value in the scenarios and in the expected values next to them, then re-record the goldens. |
