@@ -56,23 +56,8 @@ class _MethodWidgetState extends State<MethodWidget> {
       // A quick double tap on the button lands its second tap on the barrier; dismissing there would cancel a
       // parachute or primer command silently. Only CANCEL, SEND or Escape close the dialog.
       barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        key: Key('confirm-$service-$method'),
-        title: const Text('Confirm command'),
-        content: Text(message),
-        actions: [
-          TextButton(
-            key: Key('confirm-cancel-$service-$method'),
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('CANCEL'),
-          ),
-          TextButton(
-            key: Key('confirm-send-$service-$method'),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('SEND'),
-          ),
-        ],
-      ),
+      builder: (dialogContext) =>
+          _ConfirmDialog(service: service, method: method, message: message),
     );
     return confirmed ?? false;
   }
@@ -334,6 +319,67 @@ class _MethodWidgetState extends State<MethodWidget> {
           },
         ],
       ),
+    );
+  }
+}
+
+/// CANCEL and SEND stay disabled for a double tap's time after the dialog opens: the second tap of a quick double
+/// tap on a command button could otherwise land on SEND and fire a parachute or primer command unseen.
+class _ConfirmDialog extends StatefulWidget {
+  final String service;
+  final String method;
+  final String message;
+
+  const _ConfirmDialog({
+    required this.service,
+    required this.method,
+    required this.message,
+  });
+
+  @override
+  State<_ConfirmDialog> createState() => _ConfirmDialogState();
+}
+
+class _ConfirmDialogState extends State<_ConfirmDialog> {
+  late final Timer _armTimer;
+  bool _armed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _armTimer = Timer(kDoubleTapTimeout, () => setState(() => _armed = true));
+  }
+
+  @override
+  void dispose() {
+    _armTimer.cancel();
+    super.dispose();
+  }
+
+  VoidCallback? _closeWith(bool confirmed) {
+    return _armed ? () => Navigator.of(context).pop(confirmed) : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final service = widget.service;
+    final method = widget.method;
+    return AlertDialog(
+      key: Key('confirm-$service-$method'),
+      title: const Text('Confirm command'),
+      content: Text(widget.message),
+      actions: [
+        TextButton(
+          key: Key('confirm-cancel-$service-$method'),
+          onPressed: _closeWith(false),
+          child: const Text('CANCEL'),
+        ),
+        TextButton(
+          key: Key('confirm-send-$service-$method'),
+          onPressed: _closeWith(true),
+          child: const Text('SEND'),
+        ),
+      ],
     );
   }
 }

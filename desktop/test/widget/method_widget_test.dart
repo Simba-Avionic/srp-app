@@ -37,6 +37,9 @@ void main() {
     );
   }
 
+  /// The confirm dialog ignores taps for a double tap's time after it opens.
+  Future<void> waitForConfirmButtons(WidgetTester tester) => tester.pump(kDoubleTapTimeout);
+
   Widget methodWidget(MethodDef method, http.Client client) {
     return wrap(MethodWidget(
       serviceName: _service,
@@ -123,6 +126,7 @@ void main() {
         expect(find.byType(AlertDialog), findsOneWidget);
         expect(find.text('Send GO (3) to TankService SetMode?'), findsOneWidget);
 
+        await waitForConfirmButtons(tester);
         await tester.tap(find.byKey(const Key('confirm-cancel-TankService-SetMode')));
         await tester.pumpAndSettle();
 
@@ -135,6 +139,7 @@ void main() {
 
         await tester.tap(find.byKey(const Key('btn-TankService-SetMode-go')));
         await tester.pumpAndSettle();
+        await waitForConfirmButtons(tester);
         await tester.tap(find.byKey(const Key('confirm-send-TankService-SetMode')));
         await tester.pumpAndSettle();
 
@@ -188,12 +193,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Send TankService Prime?'), findsOneWidget);
 
+        await waitForConfirmButtons(tester);
         await tester.tap(find.byKey(const Key('confirm-cancel-TankService-Prime')));
         await tester.pumpAndSettle();
         expect(requests, isEmpty);
 
         await tester.tap(find.byKey(const Key('btn-TankService-Prime-send')));
         await tester.pumpAndSettle();
+        await waitForConfirmButtons(tester);
         await tester.tap(find.byKey(const Key('confirm-send-TankService-Prime')));
         await tester.pumpAndSettle();
         expect(json.decode(requests.single.body), <String, dynamic>{});
@@ -243,6 +250,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Send 7 to TankService SetMode?'), findsOneWidget);
 
+        await waitForConfirmButtons(tester);
         await tester.tap(find.byKey(const Key('confirm-cancel-TankService-SetMode')));
         await tester.pumpAndSettle();
 
@@ -521,6 +529,7 @@ void main() {
         // when
         await tester.tap(find.byKey(const Key('btn-TankService-SetMode-send')));
         await tester.pumpAndSettle();
+        await waitForConfirmButtons(tester);
         await tester.tap(find.byKey(const Key('confirm-send-TankService-SetMode')));
         await tester.pumpAndSettle();
 
@@ -548,6 +557,31 @@ void main() {
         await tester.tapAt(button);
         await tester.pump(_withinDoubleTap);
         await tester.tapAt(button);
+        await tester.pumpAndSettle();
+
+        // then
+        expect((find.byType(AlertDialog).evaluate().length, requests.length), expected);
+      },
+    );
+
+    testWidgets(
+      'should neither send nor close the confirm dialog when SEND is tapped right after it opens',
+      (tester) async {
+        // given
+        final requests = <http.Request>[];
+        await tester.pumpWidget(methodWidget(
+          makeButtonsMethod(
+            name: 'Deploy',
+            options: const [OptionDef(label: 'OPEN', value: 1, confirm: true)],
+          ),
+          echoClient(requests),
+        ));
+        const expected = (1, 0);
+
+        // when
+        await tester.tap(find.byKey(const Key('btn-TankService-Deploy-open')));
+        await tester.pump(_withinDoubleTap);
+        await tester.tapAt(tester.getCenter(find.byKey(const Key('confirm-send-TankService-Deploy'))));
         await tester.pumpAndSettle();
 
         // then
