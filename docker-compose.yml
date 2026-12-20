@@ -16,6 +16,7 @@ services:
       INTERFACE_IP: ${INTERFACE_IP}
       SD_PORT: ${SD_PORT}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
     restart: unless-stopped
 
   desktop:

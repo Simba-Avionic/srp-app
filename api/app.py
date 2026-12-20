@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -9,6 +10,7 @@ from functools import partial
 from pathlib import Path
 from time import perf_counter
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,6 +37,9 @@ SERVER_HOST = "0.0.0.0"
 SERVER_PORT = 5000
 DEFAULT_LOG_LEVEL = "INFO"
 JSON_MEDIA_TYPE = "application/json"
+# Methods a browser page on another origin can send without changing anything here.
+READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+LOCALHOST = "localhost"
 
 
 class _LoguruHandler(logging.Handler):
@@ -74,8 +79,7 @@ sio = AsyncServer(
     async_mode="asgi",
     logger=logging.getLogger("socketio"),
     engineio_logger=logging.getLogger("engineio"),
-    # Socket.IO only serves event values, and nginx forwards it without the port the operator typed, so a same-origin
-    # check would refuse the UI itself. Commands go over HTTP, which CORSMiddleware and the JSON check below guard.
+    # Socket.IO only serves event values. Commands and the recorder go over HTTP, which refuse_foreign_origins guards.
     cors_allowed_origins="*",
 )
 app = FastAPI()
@@ -174,6 +178,38 @@ set_columns(
 for service_client in clients:
     _register_routes(service_client)
     _register_socketio(service_client)
+
+
+@app.middleware("http")
+async def refuse_foreign_origins(request: Request, call_next: Callable[[Request], Awaitable[Any]]) -> Any:
+    # CORS only tells the browser what a page may read; the request itself still arrives. A text/plain POST to
+    # /save/reset needs no preflight, and DNS rebinding makes a page on evil.example same-origin with this port,
+    # so a page in the operator's browser could delete the recording or, with JSON, send a command.
+    origin = request.headers.get("origin")
+    if request.method in READ_ONLY_METHODS or origin is None or _allowed_origin(origin, request.headers.get("host", "")):
+        return await call_next(request)
+    logger.warning("Rejected {} {}: Origin {} is not allowed", request.method, request.url.path, origin)
+    return error_response(status.HTTP_403_FORBIDDEN, f"requests from {origin} are not allowed")
+
+
+def _allowed_origin(origin: str, host: str) -> bool:
+    # A page served from this host and port (the UI behind nginx, which forwards the Host the browser sent) is
+    # same-origin. Under DNS rebinding Origin and Host name the attacker's domain too, so only an IP address or
+    # localhost, which no outside DNS can rebind, counts as same-origin; a host name must be in CORS_ALLOWED_ORIGINS.
+    if origin in CORS_ALLOWED_ORIGINS:
+        return True
+    url = urlsplit(origin)
+    return url.netloc == host and _is_address(url.hostname)
+
+
+def _is_address(hostname: str | None) -> bool:
+    if hostname == LOCALHOST:
+        return True
+    try:
+        ipaddress.ip_address(hostname or "")
+    except ValueError:
+        return False
+    return True
 
 
 @app.middleware("http")

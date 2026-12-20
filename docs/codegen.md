@@ -154,6 +154,7 @@ Responses:
 | --- | --- | --- |
 | 200 | `{"result": value}` | ECU replied RESPONSE with E_OK; value decoded with `out_type` (`null` for void, a list for structs) |
 | 400 | `{"error": "Error in method call", "code": "<ReturnCode name>"}` | ECU replied RESPONSE with another return code |
+| 403 | `{"error": "requests from <origin> are not allowed"}` | the request has an `Origin` header that is neither in `CORS_ALLOWED_ORIGINS` nor the same IP address (or `localhost`) and port as its `Host`; nothing is sent. The same check guards `/save/start`, `/save/stop` and `/save/reset`. A request without `Origin` (curl, the native app) is not checked. A host name never counts as same-origin, because under DNS rebinding the attacker's page has the backend's address under the attacker's name, in both `Origin` and `Host` |
 | 415 | `{"error": "the body must be sent as application/json"}` | the request's `Content-Type` is not `application/json`; nothing is sent. A browser sends a text/plain or form POST to another origin without a CORS preflight, so without this any web page could send commands |
 | 422 | `{"error": "..."}` | invalid input, as above |
 | 500 | `{"error": "..."}` | anything unexpected, including a message type other than RESPONSE or ERROR |
@@ -245,7 +246,8 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
 A GET or HEAD gets a static file of the web build, or else `index.html`, so a reload or a typed link
 on any app path (`/admin`, `/admin/`, a typo) gets the app. Every other method goes to the backend,
 since every generated route is a POST, and so does `/save/`, the recorder's fixed routes, which
-include GETs. FastAPI's `/docs` and `/openapi.json` are therefore not served on the UI port.
+include GETs. FastAPI's `/docs` and `/openapi.json` are therefore not served on the UI port. Requests to the backend carry the `Host` the browser sent, port included (`$http_host`), so the backend
+sees the UI's own `Origin` (`http://<host IP>:<DESKTOP_PORT>`) as same-origin; CI checks that the port is forwarded.
 The reserved slugs above stop a service from being shadowed.
 Nothing about nginx is generated.
 

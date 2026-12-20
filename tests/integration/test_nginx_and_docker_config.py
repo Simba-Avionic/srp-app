@@ -184,6 +184,8 @@ def test_nginx_template_socketio_and_static_first_fallback_to_backend() -> None:
 
     backend_block = _extract_location_block(template, "location @backend")
     assert "proxy_pass http://proxy_backend;" in backend_block
+    # The backend compares Origin with Host, so Host must keep the port the browser used.
+    assert "proxy_set_header Host $http_host;" in backend_block
 
     # No service is named in nginx: routing must not depend on the system definition.
     for service in manifest_helpers.services():

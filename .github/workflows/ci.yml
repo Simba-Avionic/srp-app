@@ -240,6 +240,12 @@ jobs:
                 done
                 wget -S -qO- --post-data= http://127.0.0.1/mainservice/setmode 2>&1 | grep -q " 502 " || { echo "POST did not reach the backend" >&2; exit 1; }
                 wget -S -qO- http://127.0.0.1/save/data 2>&1 | grep -q " 502 " || { echo "GET /save/ did not reach the backend" >&2; exit 1; }
+                # The backend refuses an Origin whose host and port differ from the Host it gets, so nginx must
+                # forward the port the browser used (DESKTOP_PORT), or the UI could not send commands.
+                nc -l -p 5000 > /tmp/upstream-request &
+                sleep 1
+                wget -q -T 2 -O /dev/null --header "Host: 192.168.10.100:8080" --post-data= http://127.0.0.1/save/stop || true
+                grep -qi "^Host: 192.168.10.100:8080" /tmp/upstream-request || { echo "nginx did not forward the Host with its port" >&2; exit 1; }
                 cat /usr/share/nginx/html/config.json
               '
           )

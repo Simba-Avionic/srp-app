@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import logging
 from collections.abc import Iterator
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -18,6 +19,9 @@ REQUEST = "Requesting event data"
 JSON_HEADERS = {"Content-Type": "application/json"}
 PARACHUTE_ROUTE = "/recoveryservice/openreefedparachute"
 FOREIGN_ORIGIN = "https://evil.example"
+REBOUND_HOST = "evil.example:5000"
+UI_HOST = "192.168.10.100:8080"
+ALLOWED_ORIGIN = "http://localhost"
 
 
 def make_tagged_value(service_slug: str) -> Any:
@@ -89,9 +93,7 @@ def test_should_answer_415_when_a_command_body_is_not_declared_as_json(app_modul
     expected = (415, {"error": "the body must be sent as application/json"})
 
     # when
-    response = TestClient(app_module.asgi_app).post(
-        PARACHUTE_ROUTE, content="{}", headers={"Content-Type": "text/plain", "Origin": FOREIGN_ORIGIN}
-    )
+    response = TestClient(app_module.asgi_app).post(PARACHUTE_ROUTE, content="{}", headers={"Content-Type": "text/plain"})
 
     # then
     assert (response.status_code, response.json()) == expected
@@ -111,6 +113,64 @@ def test_should_refuse_the_cors_preflight_when_a_command_comes_from_a_foreign_or
 
     # then
     assert (response.status_code, response.headers.get("access-control-allow-origin")) == expected
+
+
+def test_should_allow_the_cors_preflight_when_a_command_comes_from_an_allowed_origin(app_module: ModuleType):
+    # given
+    preflight_headers = {
+        "Origin": ALLOWED_ORIGIN,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    }
+    expected = (200, ALLOWED_ORIGIN)
+
+    # when
+    response = TestClient(app_module.asgi_app).options(PARACHUTE_ROUTE, headers=preflight_headers)
+
+    # then
+    assert (response.status_code, response.headers.get("access-control-allow-origin")) == expected
+
+
+def test_should_keep_the_recording_when_a_page_on_a_foreign_origin_posts_save_reset(
+    app_module: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # given
+    recording = tmp_path / "data.csv"
+    recording.write_text("time\n", encoding="utf-8")
+    monkeypatch.setattr(importlib.import_module("api.save_to_file.router"), "csv_path", recording)
+    expected = (403, True)
+
+    # when
+    response = TestClient(app_module.asgi_app).post(
+        "/save/reset", content="", headers={"Content-Type": "text/plain", "Origin": FOREIGN_ORIGIN}
+    )
+
+    # then
+    assert (response.status_code, recording.exists()) == expected
+
+
+def test_should_refuse_a_command_when_dns_rebinding_makes_a_foreign_page_same_origin(app_module: ModuleType):
+    # given
+    headers = {**JSON_HEADERS, "Origin": f"http://{REBOUND_HOST}", "Host": REBOUND_HOST}
+    expected = (403, {"error": f"requests from http://{REBOUND_HOST} are not allowed"})
+
+    # when
+    response = TestClient(app_module.asgi_app).post(PARACHUTE_ROUTE, content="{}", headers=headers)
+
+    # then
+    assert (response.status_code, response.json()) == expected
+
+
+def test_should_accept_a_request_when_the_ui_comes_from_the_same_address_and_port(app_module: ModuleType):
+    # given
+    headers = {"Origin": f"http://{UI_HOST}", "Host": UI_HOST}
+    expected = (200, {"status": "Stopped collecting data"})
+
+    # when
+    response = TestClient(app_module.asgi_app).post("/save/stop", headers=headers)
+
+    # then
+    assert (response.status_code, response.json()) == expected
 
 
 def test_should_keep_the_traceback_when_a_stdlib_logger_logs_an_exception(
