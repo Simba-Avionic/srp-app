@@ -546,7 +546,7 @@ void main() {
 
         // when
         await tester.tapAt(button);
-        await tester.pump(const Duration(milliseconds: 80));
+        await tester.pump(_withinDoubleTap);
         await tester.tapAt(button);
         await tester.pumpAndSettle();
 
