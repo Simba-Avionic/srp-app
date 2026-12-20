@@ -66,6 +66,20 @@ def test_should_prefer_env_vars_when_they_are_set(monkeypatch: pytest.MonkeyPatc
     assert loaded == expected
 
 
+def test_should_drop_spaces_and_empty_entries_when_cors_origins_come_from_the_env(
+    monkeypatch: pytest.MonkeyPatch, reload_settings: ModuleType
+):
+    # given
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "http://a, http://b,")
+    expected = ["http://a", "http://b"]
+
+    # when
+    origins = importlib.reload(reload_settings).CORS_ALLOWED_ORIGINS
+
+    # then
+    assert origins == expected
+
+
 def test_should_fall_back_to_config_json_when_no_env_var_is_set(reload_settings: ModuleType):
     # given
     config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
