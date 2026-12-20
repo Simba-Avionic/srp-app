@@ -13,7 +13,7 @@ from someipy import MessageType, ReturnCode
 from api.common import ecu_offline_response, method_result_response
 from proxy.app import settings as app_settings
 from proxy.app.codec import Codec
-from proxy.app.service_client import EcuOfflineError
+from proxy.app.service_client import ApplicationReturnCode, EcuOfflineError
 from tests.harness import simulator as simulator_harness
 
 pytestmark = pytest.mark.unit
@@ -23,6 +23,8 @@ CONFIG_PATH = REPO_ROOT / "proxy" / "app" / "config.json"
 SETTINGS_ENV_VARS = ("INTERFACE_IP", "SD_PORT", "MULTICAST_GROUP")
 LOG_LINE_OFFERED = "2026-01-01 | INFO | {name} (id {service_id}) offered at 127.0.0.2:{port}\n"
 WHERE = "EngineService.SetMode"
+# SOME/IP reserves 0x20-0x5E for errors specific to a service or method.
+APPLICATION_RETURN_CODE = ApplicationReturnCode(0x20)
 LOG_LINE_SD = "2026-01-01 | INFO | SD on 127.0.0.2:30490, multicast 224.224.224.245\n"
 SCHEMA_DRIVEN_SIMULATOR_MODULES = ("main.py", "boards.py")
 
@@ -172,6 +174,26 @@ def test_should_answer_an_upstream_error_when_the_ecu_reply_is_not_a_readable_re
 ):
     # given
     method_result = make_method_result(message_type, return_code, payload)
+
+    # when
+    response = method_result_response(method_result, Codec({}), "bool", WHERE)
+
+    # then
+    assert make_response_body(response) == expected
+
+
+@pytest.mark.parametrize(
+    ("message_type", "expected"),
+    [
+        (MessageType.ERROR, (502, {"error": "ECU answered with an error message", "return_code": "0x20"})),
+        (MessageType.RESPONSE, (400, {"error": "Error in method call", "code": "0x20"})),
+    ],
+)
+def test_should_answer_the_ecu_return_code_in_hex_when_it_is_an_application_return_code(
+    message_type: MessageType, expected: tuple[int, dict[str, object]]
+):
+    # given
+    method_result = make_method_result(message_type, APPLICATION_RETURN_CODE)
 
     # when
     response = method_result_response(method_result, Codec({}), "bool", WHERE)
