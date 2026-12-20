@@ -35,8 +35,11 @@ from proxy.app.settings import INTERFACE_IP
 pytestmark = pytest.mark.unit
 
 METHOD = MethodSpec(name="SetValve", slug="setvalve", id=1, in_type="uint8", out_type="bool", control="text", confirm=False, options=())
-EVENT = EventSpec(name="ValveEvent", slug="valveevent", id=0x8001, type="uint8", divisor=None, unit=None, smoothing=None)
-SCALED_EVENT = EventSpec(name="TempEvent", slug="tempevent", id=0x8002, type="int16", divisor=10, unit="°C", smoothing=None)
+MAX_AGE_MS = 100
+EVENT = EventSpec(name="ValveEvent", slug="valveevent", id=0x8001, type="uint8", divisor=None, unit=None, smoothing=None, max_age_ms=None)
+SCALED_EVENT = EventSpec(
+    name="TempEvent", slug="tempevent", id=0x8002, type="int16", divisor=10, unit="°C", smoothing=None, max_age_ms=MAX_AGE_MS
+)
 SERVICE = ServiceSpec(
     name="ServoService",
     slug="servoservice",
@@ -52,6 +55,8 @@ CLOSE = 0
 SHORT_TIMEOUT_S = 0.2
 # Longer than service_client.OFFLINE_CHECK_INTERVAL_S.
 OUTAGE_S = 0.3
+# Longer than MAX_AGE_MS.
+SILENCE_S = 0.3
 LOOPBACK = "127.0.0.1"
 SD_MULTICAST_GROUP = "224.224.224.245"
 OFFER_TTL_S = 30
@@ -335,6 +340,23 @@ async def test_should_forget_the_last_value_when_the_ecu_stops_being_offered(run
 
     # then
     assert client.value(EVENT.slug) == expected
+
+
+async def test_should_forget_the_last_value_when_the_ecu_keeps_offering_but_stops_sending_the_event(
+    running: tuple[ServiceClient, FakeInstance],
+):
+    # given
+    client, instance = running
+    instance.found = True
+    instance.on_event(make_event_message(Codec({}).encode(SCALED_EVENT.type, 234), SCALED_EVENT))
+    expected = (23.4, None)
+
+    # when
+    fresh = client.value(SCALED_EVENT.slug)
+    await asyncio.sleep(SILENCE_S)
+
+    # then
+    assert (fresh, client.value(SCALED_EVENT.slug)) == expected
 
 
 async def test_should_not_show_the_old_value_again_when_the_ecu_returns_before_its_next_event(

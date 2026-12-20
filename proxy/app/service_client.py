@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import ipaddress
+import time
 from typing import Any
 
 from loguru import logger
@@ -36,6 +37,7 @@ SOMEIPY_RETURN_CODES = frozenset(code.value for code in ReturnCode)
 # Minor versions are backward compatible, so an ECU offering a newer minor than the definition still speaks our methods.
 # someipy otherwise requires the client's minor (default 0) exactly, so a minor bump made every command 503 "ECU not found".
 ANY_MINOR_VERSION = 0xFFFFFFFF
+MS_PER_S = 1000
 
 
 class EcuOfflineError(RuntimeError):
@@ -60,6 +62,8 @@ class ServiceClient:
         self.codec = codec
         self._events_by_id = {event.id: event for event in spec.events}
         self._values: dict[str, Any] = {event.slug: None for event in spec.events}
+        self._max_age_s = {event.slug: event.max_age_ms / MS_PER_S for event in spec.events if event.max_age_ms is not None}
+        self._received_at: dict[str, float] = {}
         self._instance: Any = None
         self._start_error: Exception | None = None
         self._undecodable: set[str] = set()
@@ -70,6 +74,8 @@ class ServiceClient:
 
     def value(self, event_slug: str) -> Any:
         self._forget_values_while_offline()
+        if self._is_stale(event_slug):
+            return None
         return self._values[event_slug]
 
     async def call(self, method: MethodSpec, value: Any) -> MethodResult:
@@ -151,6 +157,13 @@ class ServiceClient:
         # An ECU that stopped offering (StopOffer or SD TTL lapsed) sends nothing, so its last values would look live.
         if not self._online():
             self._values = dict.fromkeys(self._values)
+
+    def _is_stale(self, event_slug: str) -> bool:
+        # An ECU can keep offering while one of its events goes silent: EnvApp skips a pressure update when the
+        # sensor read fails and only logs it, so without this the last pressure would look live.
+        max_age_s = self._max_age_s.get(event_slug)
+        received_at = self._received_at.get(event_slug)
+        return max_age_s is not None and received_at is not None and time.monotonic() - received_at > max_age_s
 
     def _raise_if_not_started(self) -> None:
         if self._start_error is not None:
@@ -248,6 +261,7 @@ class ServiceClient:
             return
         try:
             self._values[event.slug] = _scaled(event, self.codec.decode(event.type, message.payload))
+            self._received_at[event.slug] = time.monotonic()
         except CodecError as error:
             self._values[event.slug] = None
             if event.slug not in self._undecodable:

@@ -87,6 +87,7 @@ srp_app.json ──────────────────────�
 | event `divisor` | value = raw / divisor; integer events only (a float from the ECU is already in engineering units) | none |
 | event `unit` | shown after the value; numeric events only | none |
 | event `smoothing` | UI moving-average window in UI polls, one every 100 ms, so 40 is about 4 s (2 to 10000); numeric events only | none |
+| event `max_age_ms` | the backend clears a value not refreshed for this long, so the UI shows `-` and the CSV an empty cell (1 to 3600000); for events the ECU sends cyclically, set well above the cycle | none (the value is kept until the ECU stops offering) |
 
 Option rules: a `value` must fit the input type, through the same `check_value` the backend uses.
 `bool` takes `true`, `false`, `0` or `1`; integer types take integers in range; `float32`/`float64`
@@ -114,7 +115,7 @@ without `NaN` or `Infinity` (dumping one is an error). Services by id, methods a
                  "control": "buttons", "confirm": false,
                  "options": [{"label": "DISARM", "value": 1, "confirm": false}]}],
     "events": [{"name": "CurrentMode", "slug": "currentmode", "id": 32769, "type": "uint8",
-                "divisor": null, "unit": null, "smoothing": null}]
+                "divisor": null, "unit": null, "smoothing": null, "max_age_ms": null}]
   }]
 }
 ```
@@ -216,16 +217,23 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
   within the SD TTL), so the UI shows `-` and the CSV an empty cell instead of the last value as if live.
   A StopOffer clears the values at once, even if a new offer follows directly. An ECU that goes away without one
   keeps its values until the TTL in its offers runs out (5 s in the simulators, with an offer every 1 s).
-  The real ECUs' offer TTL and cyclic offer delay are an open question
-  for the hardware team; an ECU that offers with TTL 0xFFFFFF ("until reboot") is never timed out, so a pulled
-  cable or a dead ECU would keep its last values. An ECU that keeps offering but stops publishing an event
-  also keeps that event's last value, because definitions carry no cycle time (a known gap, see
-  [TESTING.md](TESTING.md#4-known-gaps-xfail-tracker)). After an outage the client subscribes again; the
-  simulators (someipy servers) do not resend current values on a new subscription, so an event they send only
-  on change shows `-` until it next changes. That is deliberate: a change made during the outage was never
-  received, so the old value may be wrong. On the rocket the gap is short for the engine state: the flight
+  The real ECUs' offer TTL and cyclic offer delay are not known here: the
+  flight software source has no SOME/IP-SD configuration. An ECU that offers with TTL 0xFFFFFF ("until reboot")
+  is never timed out, so a pulled cable or a dead ECU would keep its last values, except those of events with a
+  `max_age_ms` (next point). After an outage the client subscribes again; the simulators (someipy servers) do
+  not resend current values on a new subscription, so an event they send only on change shows `-` until it
+  next changes. That is deliberate: a change made during the outage was never received, so the old value may
+  be wrong. On the rocket the gap is short for the engine state: the flight
   software's EngineService republishes `currentmode` every second, not only on change
   (`apps/ec/engine_service/engine_app.cpp`, `EngineApp::Run`).
+- An ECU can keep offering while an event goes silent: the flight software's EnvApp sends each tank and
+  chamber pressure every 50 ms, but when a sensor read fails it only logs `Don't receive new` and sends
+  nothing (`apps/ec/env_service/env_service.cpp`, `GenericPressureLoop`; SecEnvApp's in `apps/sec_ec` is the
+  same). So `srp_app.json` gives the six EnvApp and SecEnvApp pressures `max_age_ms` 2000: 40 missed cycles,
+  and above the 1.25 s replay period of the test scenarios, so they never blank them. The backend clears a
+  value older than that, so the UI shows `-` and the CSV an empty cell. Events without `max_age_ms`
+  (temperatures, valve states, modes, which the flight software sends on change or with no fixed cycle)
+  keep their last value while the ECU offers.
 - Stable identifiers (tests depend on them): keys `service-card-<Service>`,
   `method-<Service>-<Method>`, `btn-<Service>-<Method>-<suffix>` where suffix is `send` or the
   option label lowercased with spaces as `-`, `input-…`, `result-…`, `event-<Service>-<Event>`,

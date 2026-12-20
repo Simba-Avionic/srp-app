@@ -987,14 +987,8 @@ def silent_ecu_backend(
 class TestSilentEcuStaleTelemetry:
     """An ECU whose SD keeps offering while its application stops publishing (hung task, dead sensor)."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN SAFETY GAP: an ECU that keeps offering over SD but stops publishing an event still shows that "
-        "event's last value as live; definitions carry no cycle time, so the backend cannot tell silence from no change",
-    )
     def test_silent_ecu_should_not_serve_its_last_value_as_live(self, silent_ecu_backend: dict[str, Any]) -> None:
-        """Target contract: a cyclic value not refreshed for 6 s is cleared or flagged stale."""
+        """A cyclic value not refreshed within its max_age_ms in srp_app.json (2 s here) is cleared or flagged stale."""
         payload = silent_ecu_backend
         has_staleness_flag = payload.get("stale") is True or payload.get("connected") is False
         age_ms = payload.get("age_ms")

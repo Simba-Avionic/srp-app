@@ -14,11 +14,13 @@ TOP_KEYS = frozenset({"client_port_base", "known_definition_defects", "services"
 SERVICE_KEYS = frozenset({"methods", "events"})
 METHOD_KEYS = frozenset({"control", "options", "confirm"})
 OPTION_KEYS = frozenset({"label", "value", "confirm"})
-EVENT_KEYS = frozenset({"divisor", "unit", "smoothing"})
+EVENT_KEYS = frozenset({"divisor", "unit", "smoothing", "max_age_ms"})
 DEFAULT_CLIENT_PORT_BASE = 10319
 MAX_PORT = 65535
 MIN_SMOOTHING = 2
 MAX_SMOOTHING = 10_000
+MIN_MAX_AGE_MS = 1
+MAX_MAX_AGE_MS = 3_600_000
 MIN_PORT = 1
 
 
@@ -41,6 +43,7 @@ class EventOverlay:
     divisor: int | float | None = None
     unit: str | None = None
     smoothing: int | None = None
+    max_age_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -143,8 +146,12 @@ def _event(entry: Any, where: str, dotted: str) -> EventOverlay:
         raise DefinitionError(f"{where}: {dotted}.divisor must be a positive number, got {divisor!r}")
     unit = entry.get("unit")
     smoothing = entry.get("smoothing")
+    max_age_ms = entry.get("max_age_ms")
     return EventOverlay(
         divisor=divisor,
         unit=None if unit is None else require_text(unit, where, f"{dotted}.unit"),
         smoothing=None if smoothing is None else require_integer(smoothing, where, f"{dotted}.smoothing", MIN_SMOOTHING, MAX_SMOOTHING),
+        max_age_ms=(
+            None if max_age_ms is None else require_integer(max_age_ms, where, f"{dotted}.max_age_ms", MIN_MAX_AGE_MS, MAX_MAX_AGE_MS)
+        ),
     )

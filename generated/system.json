@@ -7,6 +7,7 @@
         {
           "divisor": 10,
           "id": 32769,
+          "max_age_ms": null,
           "name": "newTempEvent_1",
           "slug": "newtempevent_1",
           "smoothing": null,
@@ -16,6 +17,7 @@
         {
           "divisor": 10,
           "id": 32770,
+          "max_age_ms": null,
           "name": "newTempEvent_2",
           "slug": "newtempevent_2",
           "smoothing": null,
@@ -25,6 +27,7 @@
         {
           "divisor": 10,
           "id": 32771,
+          "max_age_ms": null,
           "name": "newTempEvent_3",
           "slug": "newtempevent_3",
           "smoothing": null,
@@ -34,6 +37,7 @@
         {
           "divisor": 100,
           "id": 32772,
+          "max_age_ms": 2000,
           "name": "newOxidizerPressEvent",
           "slug": "newoxidizerpressevent",
           "smoothing": 40,
@@ -43,6 +47,7 @@
         {
           "divisor": 100,
           "id": 32773,
+          "max_age_ms": 2000,
           "name": "newPressureFeedPressEvent",
           "slug": "newpressurefeedpressevent",
           "smoothing": 40,
@@ -52,6 +57,7 @@
         {
           "divisor": 100,
           "id": 32774,
+          "max_age_ms": 2000,
           "name": "newChamberPressEvent1",
           "slug": "newchamberpressevent1",
           "smoothing": 40,
@@ -61,6 +67,7 @@
         {
           "divisor": 10,
           "id": 32775,
+          "max_age_ms": null,
           "name": "newBoardTempEvent1",
           "slug": "newboardtempevent1",
           "smoothing": null,
@@ -70,6 +77,7 @@
         {
           "divisor": 10,
           "id": 32776,
+          "max_age_ms": null,
           "name": "newBoardTempEvent2",
           "slug": "newboardtempevent2",
           "smoothing": null,
@@ -79,6 +87,7 @@
         {
           "divisor": 10,
           "id": 32777,
+          "max_age_ms": null,
           "name": "newBoardTempEvent3",
           "slug": "newboardtempevent3",
           "smoothing": null,
@@ -99,6 +108,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "newOxidizerMainValveEvent",
           "slug": "newoxidizermainvalveevent",
           "smoothing": null,
@@ -108,6 +118,7 @@
         {
           "divisor": null,
           "id": 32770,
+          "max_age_ms": null,
           "name": "newOxidizerVentValveEvent",
           "slug": "newoxidizerventvalveevent",
           "smoothing": null,
@@ -117,6 +128,7 @@
         {
           "divisor": null,
           "id": 32771,
+          "max_age_ms": null,
           "name": "newOxidizerDumpValveEvent",
           "slug": "newoxidizerdumpvalveevent",
           "smoothing": null,
@@ -126,6 +138,7 @@
         {
           "divisor": null,
           "id": 32772,
+          "max_age_ms": null,
           "name": "newPressureFeedMainValveEvent",
           "slug": "newpressurefeedmainvalveevent",
           "smoothing": null,
@@ -135,6 +148,7 @@
         {
           "divisor": null,
           "id": 32773,
+          "max_age_ms": null,
           "name": "newPressureFeedVentValveEvent",
           "slug": "newpressurefeedventvalveevent",
           "smoothing": null,
@@ -261,6 +275,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "primeStatusEvent",
           "slug": "primestatusevent",
           "smoothing": null,
@@ -292,6 +307,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "LoggingState",
           "slug": "loggingstate",
           "smoothing": null,
@@ -333,6 +349,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "CurrentMode",
           "slug": "currentmode",
           "smoothing": null,
@@ -385,6 +402,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "GPSStatusEvent",
           "slug": "gpsstatusevent",
           "smoothing": null,
@@ -394,6 +412,7 @@
         {
           "divisor": null,
           "id": 32770,
+          "max_age_ms": null,
           "name": "GPSRMCStatusEvent",
           "slug": "gpsrmcstatusevent",
           "smoothing": null,
@@ -403,6 +422,7 @@
         {
           "divisor": null,
           "id": 32771,
+          "max_age_ms": null,
           "name": "GPSVTGStatusEvent",
           "slug": "gpsvtgstatusevent",
           "smoothing": null,
@@ -423,6 +443,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "NewParachuteStatusEvent",
           "slug": "newparachutestatusevent",
           "smoothing": null,
@@ -464,6 +485,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "CurrentModeStatusEvent",
           "slug": "currentmodestatusevent",
           "smoothing": null,
@@ -495,6 +517,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "NewSystemUsage",
           "slug": "newsystemusage",
           "smoothing": null,
@@ -515,6 +538,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "NewSystemUsage",
           "slug": "newsystemusage",
           "smoothing": null,
@@ -535,6 +559,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "newEthanolMainValveEvent",
           "slug": "newethanolmainvalveevent",
           "smoothing": null,
@@ -544,6 +569,7 @@
         {
           "divisor": null,
           "id": 32770,
+          "max_age_ms": null,
           "name": "newEthanolVentValveEvent",
           "slug": "newethanolventvalveevent",
           "smoothing": null,
@@ -607,6 +633,7 @@
         {
           "divisor": 100,
           "id": 32772,
+          "max_age_ms": 2000,
           "name": "newEthanolPressEvent",
           "slug": "newethanolpressevent",
           "smoothing": 40,
@@ -616,6 +643,7 @@
         {
           "divisor": 100,
           "id": 32773,
+          "max_age_ms": 2000,
           "name": "newChamberPressEvent2",
           "slug": "newchamberpressevent2",
           "smoothing": 40,
@@ -625,6 +653,7 @@
         {
           "divisor": 100,
           "id": 32774,
+          "max_age_ms": 2000,
           "name": "newChamberPressEvent3",
           "slug": "newchamberpressevent3",
           "smoothing": 40,
@@ -634,6 +663,7 @@
         {
           "divisor": 10,
           "id": 32775,
+          "max_age_ms": null,
           "name": "newBoardTempEvent1",
           "slug": "newboardtempevent1",
           "smoothing": null,
@@ -643,6 +673,7 @@
         {
           "divisor": 10,
           "id": 32776,
+          "max_age_ms": null,
           "name": "newBoardTempEvent2",
           "slug": "newboardtempevent2",
           "smoothing": null,
@@ -652,6 +683,7 @@
         {
           "divisor": 10,
           "id": 32777,
+          "max_age_ms": null,
           "name": "newBoardTempEvent3",
           "slug": "newboardtempevent3",
           "smoothing": null,
@@ -672,6 +704,7 @@
         {
           "divisor": 10,
           "id": 32769,
+          "max_age_ms": null,
           "name": "newBoardTempEvent_1",
           "slug": "newboardtempevent_1",
           "smoothing": null,
@@ -681,6 +714,7 @@
         {
           "divisor": 10,
           "id": 32770,
+          "max_age_ms": null,
           "name": "newBoardTempEvent_2",
           "slug": "newboardtempevent_2",
           "smoothing": null,
@@ -690,6 +724,7 @@
         {
           "divisor": 10,
           "id": 32771,
+          "max_age_ms": null,
           "name": "newBoardTempEvent_3",
           "slug": "newboardtempevent_3",
           "smoothing": null,
@@ -699,6 +734,7 @@
         {
           "divisor": null,
           "id": 32772,
+          "max_age_ms": null,
           "name": "newBME280Event",
           "slug": "newbme280event",
           "smoothing": null,
@@ -708,6 +744,7 @@
         {
           "divisor": null,
           "id": 32773,
+          "max_age_ms": null,
           "name": "newIMUEvent",
           "slug": "newimuevent",
           "smoothing": null,
@@ -728,6 +765,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "RadioStatusEvent",
           "slug": "radiostatusevent",
           "smoothing": null,
@@ -748,6 +786,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "LoggingState",
           "slug": "loggingstate",
           "smoothing": null,
@@ -789,6 +828,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "RadioStatusEvent",
           "slug": "radiostatusevent",
           "smoothing": null,
@@ -798,6 +838,7 @@
         {
           "divisor": null,
           "id": 32770,
+          "max_age_ms": null,
           "name": "GSEOxidizerTankPressEvent",
           "slug": "gseoxidizertankpressevent",
           "smoothing": 40,
@@ -807,6 +848,7 @@
         {
           "divisor": null,
           "id": 32771,
+          "max_age_ms": null,
           "name": "GSERocketMassEvent",
           "slug": "gserocketmassevent",
           "smoothing": null,
@@ -816,6 +858,7 @@
         {
           "divisor": null,
           "id": 32772,
+          "max_age_ms": null,
           "name": "GSEPressureFeedSystemTankPressEvent",
           "slug": "gsepressurefeedsystemtankpressevent",
           "smoothing": 40,
@@ -889,6 +932,7 @@
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "newApogeeDetected",
           "slug": "newapogeedetected",
           "smoothing": null,
@@ -898,6 +942,7 @@
         {
           "divisor": null,
           "id": 32770,
+          "max_age_ms": null,
           "name": "newMainParachuteDetected",
           "slug": "newmainparachutedetected",
           "smoothing": null,

@@ -59,17 +59,20 @@
         "newOxidizerPressEvent": {
           "divisor": 100,
           "unit": "bar",
-          "smoothing": 40
+          "smoothing": 40,
+          "max_age_ms": 2000
         },
         "newPressureFeedPressEvent": {
           "divisor": 100,
           "unit": "bar",
-          "smoothing": 40
+          "smoothing": 40,
+          "max_age_ms": 2000
         },
         "newChamberPressEvent1": {
           "divisor": 100,
           "unit": "bar",
-          "smoothing": 40
+          "smoothing": 40,
+          "max_age_ms": 2000
         }
       }
     },
@@ -176,17 +179,20 @@
         "newEthanolPressEvent": {
           "divisor": 100,
           "unit": "bar",
-          "smoothing": 40
+          "smoothing": 40,
+          "max_age_ms": 2000
         },
         "newChamberPressEvent2": {
           "divisor": 100,
           "unit": "bar",
-          "smoothing": 40
+          "smoothing": 40,
+          "max_age_ms": 2000
         },
         "newChamberPressEvent3": {
           "divisor": 100,
           "unit": "bar",
-          "smoothing": 40
+          "smoothing": 40,
+          "max_age_ms": 2000
         }
       }
     },

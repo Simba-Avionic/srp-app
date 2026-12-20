@@ -68,6 +68,7 @@ class EventSpec:
     divisor: int | float | None
     unit: str | None
     smoothing: int | None
+    max_age_ms: int | None
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,7 @@ def _event(event: Event, overlay: EventOverlay, dotted: str) -> EventSpec:
         divisor=overlay.divisor,
         unit=overlay.unit,
         smoothing=overlay.smoothing,
+        max_age_ms=overlay.max_age_ms,
     )
 
 

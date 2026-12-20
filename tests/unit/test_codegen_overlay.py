@@ -110,6 +110,11 @@ def make_buttons_overlay(method: str, *options: tuple[str, Any]) -> dict[str, An
             id="smoothing-too-large",
         ),
         pytest.param(
+            make_event_overlay("newTemp", {"max_age_ms": 0}),
+            "services.Valves.events.newTemp.max_age_ms must be an integer from 1 to 3600000, got 0",
+            id="max-age-zero",
+        ),
+        pytest.param(
             make_buttons_overlay("SetValve", ("Half Open", 1), ("HALF-OPEN", 2)),
             "services.Valves.methods.SetValve.options[1].label and services.Valves.methods.SetValve.options[0].label "
             "share the widget key 'half-open'",

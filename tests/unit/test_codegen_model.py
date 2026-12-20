@@ -120,6 +120,7 @@ def test_should_write_sorted_keys_two_space_indent_and_a_trailing_newline_when_d
         {
           "divisor": null,
           "id": 32769,
+          "max_age_ms": null,
           "name": "newTemp",
           "slug": "newtemp",
           "smoothing": null,
