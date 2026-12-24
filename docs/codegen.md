@@ -246,7 +246,7 @@ The UI shows every service from `serviceDefinitions`, in id order. Controls come
   300 ms) is ignored: the flight software answers a mode it is already in with `false`, so the result would
   read `Rejected (false)` although the first command worked. Another option (ABORT right after another
   mode), or the same one tapped again later (a retry), is sent at once.
-- Results: the decoded value; a struct result shows as `name: value` pairs, an array member as its
+- Results: the decoded value, or `Done` for a method whose reply type is `void`; a struct result shows as `name: value` pairs, an array member as its
   first 8 values and its length (`value: [0, 1, 2, 3, 4, 5, 6, 7, … (768 values)]`), with an ALL
   button that opens a dialog with every value as selectable text; `false` shows as `Rejected (false)` in red; a 502 with `"sent": true`
   shows `Sent, reply unreadable`; 503 shows `Not sent (ECU offline)`; 504 shows `Sent, not confirmed`;
@@ -300,24 +300,140 @@ Nothing about nginx is generated.
 - The jobs that need the definition (`python-unit`, the SOME/IP integration job and the web E2E
   job) check out with `submodules: true`. `system_definition` and `srp-simulations` are public,
   so no secret is needed and fork PRs run every job.
-  `lint`, the Flutter job and `nginx-validate` do not need it.
-- `make generate-check` and the unit tests run in `python-unit`. The integration job also runs the
-  wire contract, `pytest tests/contract -m contract`.
+  `lint`, the Flutter job and `nginx-validate` do not need it, except as below.
+- `ci.yml` is also a reusable workflow (`workflow_call`) with the inputs `definition_sha` and
+  `srp_app_ref`. system_definition's `verify-srp-app.yaml` calls it on every PR and master push
+  that changes `someip/`, with `github.sha`: for a PR that is the merge result (the PR merged into
+  system_definition's master), for a push the pushed commit. So every definition change gets
+  srp-app's whole CI as a check before it merges, with no credential. Called from another repository,
+  `actions/checkout` defaults to the caller's repository, so every srp-app checkout names
+  `Simba-Avionic/srp-app` and `srp_app_ref` when `definition_sha` is set, and
+  `github.repository` with the run's own ref otherwise, which keeps runs here (and in forks)
+  unchanged. Each job that uses the definition or the generated files (`python-unit`, the
+  integration job, the Flutter job, `docker-build` and the web E2E job) then runs the local action
+  `.github/actions/use-definition`: it moves the submodule to that commit and runs
+  `make generate`, and a generation error fails the job with the codegen message in its log.
+  Without `definition_sha` the action does nothing. In a called run `make generate-check` only
+  confirms the regeneration, since the files were just generated. `lint` and `nginx-validate` do
+  not read the definition or the generated files.
+  - What is tested: srp-app's `feat/generate-from-system-definition` branch (PR 18) until it
+    merges, then `master`. `verify-srp-app.yaml` names that branch twice (`@...` and
+    `srp_app_ref`); after PR 18 merges, switch `@` to `master` and drop `srp_app_ref`.
+  - Exactly one job, `python-unit`, passes `report: 'true'` to the action. It writes the run
+    summary before generating, so even a red run names the srp-app commit and the
+    system_definition commit it tested (an srp-app change can turn a definition PR red too), plus
+    the manual way to bring the change into srp-app. After a successful generation it uploads
+    `generated/` and `desktop/lib/generated/` as the artifact `srp-app-generated-<short sha>`.
+  - The check is inactive until a system_definition maintainer merges `verify-srp-app.yaml` into
+    its master. Before that, only a PR that adds the workflow runs it, since `pull_request` runs
+    the workflow files of the PR's merge result.
+  - Without a credential, committing the regenerated app into srp-app and opening the srp-app PR
+    stay manual: run `regenerate.yml` here with `definition_ref` set to the tested
+    system_definition commit (Actions → Regenerate from system_definition → Run workflow, using
+    the workflow from the tested srp-app branch), which pushes the branch and gives a compare
+    link, or follow the `git` and `make generate` commands in the run summary.
+  - `definition_sha` is optional, because `release-docker.yml` calls this workflow with no inputs
+    to test a release tag. Called from another repository without it, every checkout would take the
+    caller's code, so `python-unit` fails right after its checkout when `codegen/__main__.py` is
+    missing, with an error naming the repository it checked out. Forks have the file, so their runs
+    are unaffected.
+- `make generate-check` and the unit tests run in `python-unit`.
 - The integration and web E2E suites call every method in the manifest: each option, SEND, `1`
   in a text box, and `1` in every member of a form (a `uint8` array typed as `1`, so zero-filled),
   and expect the simulator's reply (`true` for bool, zeros for a struct result). A definition with
   an array field runs on the built-in simulator, because `srp-simulations` cannot load one yet.
 - `ruff` and `mypy` are pinned in `requirements-dev.txt`.
-- `regenerate.yml` (on `workflow_dispatch`, a daily schedule and `repository_dispatch`) bumps the
-  submodule to upstream master, runs `make generate`, runs the unit tests, and keeps one PR from
-  `bot/regenerate` with the bump and the output in a single commit. It pushes only when the content
-  differs from `bot/regenerate`, with `--force-with-lease`, and leaves the branch alone if its tip
-  has a commit the bot did not both author and commit (an amended bot commit counts as a person's),
-  unless that tip is the head of a merged PR: a squash or rebase merge leaves a person's commits on
-  the branch but not in the default branch, and nothing on it can be lost then. With a person's
-  commits and no open PR, the run fails, so the branch cannot stall without anyone noticing.
-  The PR is always a draft: a definition change usually needs re-recorded contract goldens and new
-  e2e telemetry expectations, and its description lists those steps. When generation or the unit
-  tests fail, the description also shows the error, and the run fails. It uses the built-in
-  `GITHUB_TOKEN`; GitHub does not start CI for its pushes, so CI runs on the bot PR when a person
-  pushes the re-recorded goldens.
+- `regenerate.yml` generates the app so that a definition change arrives as an srp-app PR that CI
+  verifies and a person merges, with only the built-in `GITHUB_TOKEN`. (An srp-app PR opened
+  automatically for each system_definition PR needs a credential; see the optional delivery
+  below.)
+  - On a PR from a branch of this repository that changes `system_definition` (a submodule bump)
+    or `srp_app.json`, it runs `make generate` and, if anything changed, commits the output to
+    the PR branch as `github-actions[bot]`. It never force-pushes: if the branch moved during the
+    run, the push fails and the run for the new commit takes over. PRs from forks are skipped,
+    because their token cannot push; `make generate-check` in CI tells the author to regenerate.
+  - Run by hand (`workflow_dispatch`), it branches from the default branch, moves the submodule to
+    `definition_ref` (default `master`; any ref of system_definition, such as a branch or
+    `pull/<n>/head`, so a definition PR can be tried before it is merged there), regenerates and
+    pushes `bot/system-definition-<short sha>`. It does not open the PR: the run summary has the
+    link to open it. For a `pull/...` ref the summary also warns not to merge until the
+    system_definition PR is merged, and to run it again with `master` then. If that branch already
+    exists, the run fails before generating; merge or delete it first. If nothing changed, it
+    pushes nothing.
+
+  It uses only the built-in `GITHUB_TOKEN`. After pushing it starts CI on the branch with
+  `gh workflow run ci.yml`, so CI runs without anyone's approval and its checks show on the
+  branch's head commit. A PR may also list "workflows awaiting approval" for the bot's push; they
+  can be approved or ignored. The dispatched CI tests the branch tip, not the result of merging it into
+  the default branch, and nothing enforces a green run before merging (there are no required
+  checks), so check the result before you merge. For a dispatched branch, opening the PR runs CI
+  again through `pull_request`, this time on the merge result; that second run is deliberate. If a
+  person changes `system_definition` or `srp_app.json` without running `make generate`, the first
+  CI run on their commit fails (`make generate-check` finds the generated files stale); the bot's
+  commit supersedes it. When generation fails, the run fails with the error in its log and
+  pushes nothing. Review the diff of `generated/system.json`, which is the interface change.
+- Optional delivery: system_definition's `deliver-srp-app.yaml` opens an srp-app PR for every
+  system_definition PR that changes `someip/`, once the secret `SRP_APP_TOKEN` exists there.
+  Without the secret it ends green with one notice saying how to turn it on. With it:
+  - On every push to the definition PR it checks out srp-app's `srp_app_ref` branch with the
+    token, moves the submodule to the PR's head commit, runs `make generate` and pushes
+    `bot/system-definition-pr-<number>` with `--force-with-lease` (one branch per definition PR,
+    rebuilt each time as one commit on top of `srp_app_ref`, so a rewritten `srp_app_ref` is
+    picked up too). It refuses to overwrite the branch when its tip is not the workflow's own
+    commit (committer `github-actions[bot]` and the subject
+    `chore: regenerate from system_definition PR #<number>`), so a commit or amend someone pushed
+    there is kept. The commits are authored and committed as `github-actions[bot]`; the token's
+    account shows only as the pusher and as the author of the srp-app PR. It opens the srp-app PR
+    (against `srp_app_ref`) the first time and edits it afterwards; the PR links the definition
+    PR, and one comment on the definition PR links back and is updated in place. When the branch
+    is already up to date it still checks the PR and the comment, so re-running a run whose PR
+    step failed opens the PR; a run that would change nothing changes nothing.
+  - When the definition PR is merged, it rebuilds the branch from the merge commit on
+    system_definition's master and leaves the srp-app PR open for a person to merge. When the
+    definition PR is closed unmerged, it closes the srp-app PR and deletes the branch.
+  - It never merges anything, runs one at a time per definition PR (never cancelled), and does
+    nothing for PRs from forks, which get no secrets; it says so in a notice.
+
+  Security: anyone who can push a branch to system_definition can read the secret through a workflow
+  on that branch (on any pushed branch, not only in a PR), so the token gives them what its account
+  can do in srp-app. Keep that small: create the token on a machine account (a GitHub user kept for
+  automation, and a member of Simba-Avionic, which a fine-grained token for the organization needs)
+  that has the Write role on srp-app, not Maintain or Admin, and is on no ruleset or
+  branch-protection bypass list, so it cannot push to protected branches or merge without a review.
+  A GitHub App installed only on srp-app with the two permissions below, and not on a bypass list,
+  does the same without an account.
+
+  To turn it on with a fine-grained personal access token:
+  1. Signed in as the machine account, open GitHub → Settings → Developer settings → Personal
+     access tokens → Fine-grained tokens → Generate new token.
+  2. Resource owner: `Simba-Avionic`. Expiration: pick a date and note it (the organization may cap
+     how long fine-grained tokens can last). Repository access: Only select
+     repositories → `srp-app`.
+  3. Repository permissions: Contents → Read and write, Pull requests → Read and write. Metadata
+     → Read-only is added automatically. Nothing else. Workflows is not needed while
+     `srp_app_ref` does not change `.github/workflows/`. Each rebuild puts the bot branch on the
+     current `srp_app_ref`, so after a workflow change there GitHub may refuse the push ('without
+     `workflows` permission'); then add Workflows → Read and write to the token (or the App) and
+     re-run.
+  4. Generate the token and copy it. If the organization requires approval for fine-grained
+     tokens, an organization owner approves it under the organization's Settings → Personal
+     access tokens → Pending requests; until then it cannot access srp-app.
+  5. In system_definition: Settings → Secrets and variables → Actions → New repository secret,
+     name `SRP_APP_TOKEN`, value the token.
+  6. Push to an open definition PR (or open one): the run's first step says whether delivery is on.
+
+  The srp-app PRs are opened by the machine account, so a code owner
+  (`@Simba-Avionic/avionic-admin` or `@KrzysKond`) other than that account approves them. Expiry:
+  GitHub emails the machine account's address about a week before the token expires, so send
+  that mail to someone who reads it. After that, delivery runs fail at their first access to
+  srp-app ("Checkout srp-app", or the close step) with an authentication error, and the "Deliver
+  to srp-app" check stays red until the secret is renewed: regenerate the token on the same page
+  (or create a new one as above) and update the secret's value under Settings → Secrets and variables → Actions → `SRP_APP_TOKEN`. Deleting the
+  secret turns delivery off again.
+
+  Alternative, a GitHub App (no owner account, no expiry to renew): create an app owned by
+  Simba-Avionic with repository permissions Contents and Pull requests read and write, install it
+  on srp-app only, store its App ID and private key in system_definition as secrets, and add a
+  first step `actions/create-github-app-token@v1` (with `owner: Simba-Avionic` and
+  `repositories: srp-app`) whose `token` output replaces `secrets.SRP_APP_TOKEN` in the workflow.
+  An app token lasts an hour, so it is minted per run and is not stored as `SRP_APP_TOKEN`.

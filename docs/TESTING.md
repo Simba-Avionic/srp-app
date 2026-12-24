@@ -19,9 +19,9 @@ Ground-station verification guide for **SimLE Orzeł 7 (`srp-app`)**: the code g
                 /   Flutter Unit & \ Layer 3: Frontend Verification (desktop/test)
                /    Widget Tests    \ flutter analyze, widget rendering, formatting, auth
               /----------------------\
-             / Live SOME/IP           \ Layer 2: Backend Integration, Safety & Wire Contract
-            /  Integration, CSV &      \ (tests/integration, tests/contract) real UDP multicast SD,
-           /   Failure-Mode Suite       \ REST RPC, Socket.IO, CSV durability, golden recordings
+             / Live SOME/IP           \ Layer 2: Backend Integration & Safety
+            /  Integration, CSV &      \ (tests/integration) real UDP multicast SD,
+           /   Failure-Mode Suite       \ REST RPC, Socket.IO, CSV durability
           /------------------------------\
          /   Python Unit Tests            \ Layer 1: Fast Isolated Unit Tests (tests/unit)
         /    Codegen Rules & Codec         \ definition and overlay rules, manifest, codec,
@@ -42,7 +42,6 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
 | `nginx` | Nginx route regex coverage, WebSocket headers, `docker-entrypoint.sh` (`tests/integration/test_nginx_and_docker_config.py`) | No (Docker optional) |
 | `e2e_web` | Headless Chromium Playwright tests against built Flutter Web bundle (`tests/e2e_web`) | Yes |
 | `slow` | Long-running reconnect, soak, or Chromium browser E2E scenarios | Yes |
-| `contract` | Golden wire-contract recordings of REST, Socket.IO, CSV save and offline-ECU behaviour (`tests/contract`) | Yes |
 
 ---
 
@@ -101,18 +100,6 @@ make test-e2e-web
 make test-all
 ```
 
-### Wire contract suite (`tests/contract`)
-
-The contract suite records what the running backend does on the wire (REST, Socket.IO, CSV save, offline ECU) against the built-in simulator and compares it with the golden files in `tests/contract/golden/`. It needs the same loopback multicast setup as the integration tests. CI runs it in the integration job.
-
-```bash
-# Compare against the goldens
-pytest tests/contract -m contract
-
-# Re-record the goldens after a deliberate contract change, then review and commit the diff
-python -m tests.contract.record
-```
-
 > **Tip:** `make test-all` rebuilds the Flutter Web bundle (`build-web-e2e`) right before `test-e2e-web` so it works on clean checkouts and never tests a stale bundle, and `Makefile` sets `.NOTPARALLEL:` for test targets so even explicit `make -j test-integration test-e2e-web` runs strictly sequentially, preventing UDP port collisions on SOME/IP SD (`30490`) and service client ports (`10319-10335`).
 
 ---
@@ -125,7 +112,7 @@ python -m tests.contract.record
 git submodule update --init system_definition
 ```
 
-The integration and E2E suites run the SimBa board simulator (`Simba-Avionic/srp-simulations`) when a checkout is found, and otherwise a built-in simulator driven by `system_definition`. They also use the built-in simulator when the definition beside `srp-simulations` has a fixed-length array struct field (`["uint8", 768]`), because `srp-simulations` cannot load one yet, and log a warning naming the `srp-simulations` directory and the definition file, struct and field; `SRP_USE_BUILTIN_SIMULATOR=1` forces the built-in simulator. With `CI=true` the array field is the only fallback allowed: a missing or outdated `srp-simulations` checkout fails unless `SRP_USE_BUILTIN_SIMULATOR=1` asks for the built-in one. The contract suite always uses the built-in simulator. `srp-simulations` reads `../system_definition`, so place it next to this repository and link the submodule beside it:
+The integration and E2E suites run the SimBa board simulator (`Simba-Avionic/srp-simulations`) when a checkout is found, and otherwise a built-in simulator driven by `system_definition`. They also use the built-in simulator when the definition beside `srp-simulations` has a fixed-length array struct field (`["uint8", 768]`), because `srp-simulations` cannot load one yet, and log a warning naming the `srp-simulations` directory and the definition file, struct and field; `SRP_USE_BUILTIN_SIMULATOR=1` forces the built-in simulator. With `CI=true` the array field is the only fallback allowed: a missing or outdated `srp-simulations` checkout fails unless `SRP_USE_BUILTIN_SIMULATOR=1` asks for the built-in one. `srp-simulations` reads `../system_definition`, so place it next to this repository and link the submodule beside it:
 
 ```text
 <workspace-parent>/
@@ -157,9 +144,9 @@ Known defects and safety gaps are encoded as strict `@pytest.mark.xfail` tests (
 
 | Area | Defect | Test | Items |
 |------|--------|------|------:|
-| Security | Actuation endpoints accept unauthenticated requests | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_actuation_endpoints_should_require_auth` | 9 |
-| Security | `POST /save/reset` deletes the CSV without authentication | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_unauthenticated_destructive_save_reset_should_require_auth` | 1 |
-| Pyrotechnic safety | A bare `{}` POST fires the parachute and primer commands; the confirm dialog exists only in the UI, the backend has no interlock | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_pyrotechnic_endpoints_should_require_auth_or_interlock` | 3 |
+| Security | Actuation endpoints accept unauthenticated requests | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_should_answer_401_or_403_when_a_command_arrives_without_auth` (one per manifest method) | 18 |
+| Security | `POST /save/reset` deletes the CSV without authentication | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_should_refuse_and_keep_the_csv_when_a_reset_arrives_without_auth` | 1 |
+| Pyrotechnic safety | A bare `{}` POST fires the parachute and primer commands; the confirm dialog exists only in the UI, the backend has no interlock | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_should_reject_and_send_nothing_when_a_pyrotechnic_command_arrives_without_auth_or_interlock` (every confirmed method without input) | 3 |
 
 Fixed by the generated rewrite, and now ordinary tests: fail-fast 503 for an offline ECU, strict input validation (422), bool and payload-length checks in the codec, `SysStatType` as 3 × float32, the FcRadioService GSE methods and events, the ServoService event names, EnvAppFc board temperature scaling, a CSV column for every event, no duplicate CSV header after a restart, an empty environment variable (`SD_PORT=""`) falling back to `config.json` instead of crashing `proxy/app/settings.py`, event values cleared while their ECU is not offered (StopOffer or SD TTL lapsed) instead of the last value being served as live, an event value cleared once it is older than its `max_age_ms` in `srp_app.json` while the ECU keeps offering (a silent ECU, `TestSilentEcuStaleTelemetry`), and commands refused from a web page on another origin (CORS limited to `CORS_ALLOWED_ORIGINS`, 403 for a command or `/save/*` request whose `Origin` is not allowed, DNS rebinding included, and 415 for a command body not sent as `application/json`, which a browser would send cross-origin without a preflight).
 
@@ -170,16 +157,16 @@ Fixed by the generated rewrite, and now ordinary tests: fail-fast 503 for an off
 Services, methods and events come from `system_definition` and `srp_app.json` (see [codegen.md](codegen.md)); no test lists them by hand except where a literal is the point:
 
 - Unit: add a row to the table test in `tests/unit/test_codegen_*.py` for each new rule.
-- Integration and E2E: cases are built from `generated/system.json`, so a new method or event is covered automatically. The live telemetry integration test sends a generated value for any event that `HAND_WRITTEN_TELEMETRY_SCENARIO` does not list and checks the value served for every event. `tests/e2e_web/test_live_telemetry_e2e.py` needs one expected rendered value per event (a test fails until it is added), and `E2E_TELEMETRY_SCENARIO` in `tests/e2e_web/conftest.py` needs a value for it.
-- Safety-relevant overlay content is written out as literals so a change to `srp_app.json` cannot quietly weaken it: the confirmed commands (`CONFIRMED_COMMANDS` in `tests/e2e_web/test_actuation_controls_e2e.py`) and the scaled values in `tests/integration/test_socketio_events_someip.py`.
+- Integration and E2E: cases are built from `generated/system.json`, so a new, renamed or removed method or event needs no test edit. `tests/manifest_helpers.py` gives every event a distinct sample value (`telemetry_samples`) and computes what the backend must serve from the manifest (divisor, struct fields, fixed-length arrays; a 64-bit integer is sampled past 32 bits), and what a form method is sent and logs (`form_sample`), checked in `tests/unit/test_manifest_helpers.py`; a test of a generic behaviour picks its subject with `first_sample` or `required` only when `srp_app.json` names that kind of member (scaled events, two-way valves, buttons methods, confirmed commands, ABORT); without one the test fails with a message saying so, and never skips or passes without checking anything. A behaviour of a type the definition may drop entirely (bool events, plain integer events, a bool inside a struct) is tested on synthetic subjects instead: in unit (`tests/unit/test_codec.py`, `tests/unit/test_csv_router.py`) and in integration on a service the test adds to a copy of the definition (`tests/integration/test_definition_only_change.py`). Removing every bool event and a plain integer event from the definition keeps every suite green. The same module builds every command (`method_calls`, `method_path`, `method_payload`) and the call the simulator must log for it (`ecu_call`), for the API, safety and E2E tests alike. In the live telemetry E2E, an event with a hand-picked value in `tests/e2e_web/conftest.py` must render exactly as pinned in `PINNED_TELEMETRY_EXPECTATIONS` next to it; any other event gets its sample value and must render some value.
+- `tests/unit/test_app.py` checks the wiring of the real app in-process, without sockets: every Socket.IO poll is answered with the value of its own service (scaled), every CSV cell sits under its own column with its exact text, an unreachable ECU gives 503 with `sent: false`, a command the ECU never confirms gives 504 with `sent: true`, and each service subscribes to its own eventgroup.
+- A test may name a service member only when `srp_app.json` names it too (ABORT, the confirm dialogs), so renaming that member fails `make generate` first, with a clear error.
+- Safety-relevant overlay content is written out as literals once, in `tests/unit/test_system_definition_contract.py`, so a change to `srp_app.json` cannot quietly weaken it: the confirmed commands (`CONFIRMED_COMMANDS`) and the scaled events with their divisors and units (`SCALED_EVENTS`).
 - Rebuild the web bundle (`make build-web-e2e`) before running the E2E suite.
 
 ### What a definition change needs from a person
 
-`make generate`, `make generate-check`, the Flutter checks and the web build need no edits for any of the changes below. What fails until a person edits test data:
+Nothing in the tests. A new, renamed or removed service, method, event, struct field or type keeps `make generate`, `make generate-check`, the Flutter checks, the web build and every Python suite green without a test edit, because the tests read their cases, sample values and expected values from `generated/system.json` (`tests/unit/test_system_definition_contract.py` checks the manifest against the raw definition files). An event whose hand-picked E2E value no longer fits its type or fields gets its generated sample instead (`PINNED_EVENTS`). One change still needs a person:
 
-| Change | Fails until edited | What to edit |
+| Change | What fails | What to edit |
 |---|---|---|
-| New service, method or event | Wire contract (`rest`, `socketio`, `save`); E2E `test_every_manifest_event_has_a_telemetry_expectation` | Re-record the goldens (`python -m tests.contract.record`) and review the diff; add the event to `E2E_TELEMETRY_SCENARIO` and `LIVE_TELEMETRY_EXPECTATIONS`. |
-| Rename of an event or a struct field | Unit `test_should_name_only_defined_events_and_struct_fields_when_a_test_scenario_is_written_by_hand`, which names each scenario entry that still uses the old name; the live tests that wait for that event; wire contract | Rename it in the scenarios the unit test names, then re-record the goldens. |
-| New type for an existing event or field | The live tests and the E2E render that pin its value; wire contract (`socketio`) | Change the value in the scenarios and in the expected values next to them, then re-record the goldens. |
+| Rename or removal of a member `srp_app.json` names (a confirmed command, a scaled event, ABORT) | `make generate`, with an error naming the overlay entry | `srp_app.json`, then `CONFIRMED_COMMANDS` or `SCALED_EVENTS` in `tests/unit/test_system_definition_contract.py` if the safety content changed. |
