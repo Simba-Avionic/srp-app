@@ -23,6 +23,7 @@ class MethodDef {
   final String name;
   final String slug;
   final String inType;
+  final String outType;
   final MethodControl control;
   final bool confirm;
   final List<OptionDef> options;
@@ -37,6 +38,7 @@ class MethodDef {
     required this.name,
     required this.slug,
     required this.inType,
+    required this.outType,
     required this.control,
     required this.confirm,
     required this.options,

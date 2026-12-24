@@ -47,6 +47,7 @@ def _dart_method(manifest: Manifest, method: MethodSpec) -> str:
         ("name", _string(method.name)),
         ("slug", _string(method.slug)),
         ("inType", _string(method.in_type)),
+        ("outType", _string(method.out_type)),
         ("control", f"MethodControl.{method.control}"),
         ("confirm", _bool(method.confirm)),
         ("options", _list(options, METHOD_DEPTH + 1)),

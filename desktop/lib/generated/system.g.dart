@@ -28,6 +28,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetOxidizerMainValve",
         slug: "setoxidizermainvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -39,6 +40,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetOxidizerVentValve",
         slug: "setoxidizerventvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -50,6 +52,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetOxidizerDumpValve",
         slug: "setoxidizerdumpvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -61,6 +64,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetPressureFeedMainValve",
         slug: "setpressurefeedmainvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -72,6 +76,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetPressureFeedVentValve",
         slug: "setpressurefeedventvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -97,6 +102,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "StartPrime",
         slug: "startprime",
         inType: "void",
+        outType: "bool",
         control: MethodControl.send,
         confirm: true,
         options: [],
@@ -115,6 +121,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "Start",
         slug: "start",
         inType: "void",
+        outType: "bool",
         control: MethodControl.send,
         confirm: false,
         options: [],
@@ -123,6 +130,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "Stop",
         slug: "stop",
         inType: "void",
+        outType: "bool",
         control: MethodControl.send,
         confirm: false,
         options: [],
@@ -141,6 +149,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetMode",
         slug: "setmode",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -175,6 +184,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "OpenReefedParachute",
         slug: "openreefedparachute",
         inType: "void",
+        outType: "bool",
         control: MethodControl.send,
         confirm: true,
         options: [],
@@ -183,6 +193,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "UnreefeParachute",
         slug: "unreefeparachute",
         inType: "void",
+        outType: "bool",
         control: MethodControl.send,
         confirm: true,
         options: [],
@@ -201,6 +212,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "setMode",
         slug: "setmode",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.text,
         confirm: true,
         options: [],
@@ -237,6 +249,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetEtanolMainValve",
         slug: "setetanolmainvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -248,6 +261,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetEthanolVentValve",
         slug: "setethanolventvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -306,6 +320,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "Start",
         slug: "start",
         inType: "void",
+        outType: "bool",
         control: MethodControl.send,
         confirm: false,
         options: [],
@@ -314,6 +329,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "Stop",
         slug: "stop",
         inType: "void",
+        outType: "bool",
         control: MethodControl.send,
         confirm: false,
         options: [],
@@ -332,6 +348,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetGSEOxidizerFillValve",
         slug: "setgseoxidizerfillvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [
@@ -344,6 +361,7 @@ const List<ServiceDef> serviceDefinitions = [
         name: "SetGSEPFSFillValve",
         slug: "setgsepfsfillvalve",
         inType: "uint8",
+        outType: "bool",
         control: MethodControl.buttons,
         confirm: false,
         options: [

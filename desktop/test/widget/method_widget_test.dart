@@ -475,6 +475,21 @@ void main() {
       expect((result.data, result.style?.color), expected);
     });
 
+    testWidgets('should show Done when a method without a reply value is confirmed', (tester) async {
+      // given
+      final client = MockClient((request) async => http.Response(json.encode({'result': null}), 200));
+      final method = makeMethod(name: 'Reset', inType: 'void', outType: 'void', control: MethodControl.send);
+      await tester.pumpWidget(methodWidget(method, client));
+      const expected = 'Done';
+
+      // when
+      await tester.tap(find.byKey(const Key('btn-TankService-Reset-send')));
+      await tester.pumpAndSettle();
+
+      // then
+      expect(tester.widget<Text>(find.byKey(const Key('result-TankService-Reset'))).data, expected);
+    });
+
     testWidgets('should name an empty value in the confirm dialog when the text input is blank', (tester) async {
       // given
       final requests = <http.Request>[];

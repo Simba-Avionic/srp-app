@@ -29,6 +29,7 @@ class MethodWidget extends StatefulWidget {
 
 class _MethodWidgetState extends State<MethodWidget> {
   static const _rejectedLabel = 'Rejected (false)';
+  static const _doneLabel = 'Done';
 
   String _result = '';
 
@@ -179,6 +180,9 @@ class _MethodWidgetState extends State<MethodWidget> {
   }
 
   String _formatResult(dynamic result) {
+    if (widget.method.outType == 'void') {
+      return _doneLabel;
+    }
     if (result == false) {
       return _rejectedLabel;
     }

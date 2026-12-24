@@ -5,6 +5,7 @@ import 'package:desktop/data/system_model.dart';
 MethodDef makeMethod({
   String name = 'SetLevel',
   String inType = 'uint8',
+  String outType = 'bool',
   MethodControl control = MethodControl.text,
   bool confirm = false,
   List<OptionDef> options = const [],
@@ -14,6 +15,7 @@ MethodDef makeMethod({
     name: name,
     slug: name.toLowerCase(),
     inType: inType,
+    outType: outType,
     control: control,
     confirm: confirm,
     options: options,
@@ -26,6 +28,7 @@ MethodDef makeMethod({
 MethodDef makeFormMethod({
   String name = 'SetConfig',
   bool confirm = false,
+  String outType = 'bool',
   List<FieldDef> fields = const [
     FieldDef(name: 'key', type: 'uint16', length: null),
     FieldDef(name: 'value', type: 'uint8', length: 4),
@@ -36,6 +39,7 @@ MethodDef makeFormMethod({
     name: name,
     slug: name.toLowerCase(),
     inType: 'ConfigEntry',
+    outType: outType,
     control: MethodControl.form,
     confirm: confirm,
     options: const [],
