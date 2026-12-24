@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page
 
-from tests import manifest_helpers
 from tests.e2e_web.conftest import (
     UI_SERVICES,
     FullE2EStack,
-    expect_event_value,
+    event_label,
+    observed_text,
+    pinned_display,
+    shown_event_label,
+    shows_a_value,
     wait_for_flutter_ready,
 )
 
@@ -24,105 +26,34 @@ pytestmark = [
 ]
 
 
-@dataclass(frozen=True)
-class TelemetryExpectation:
-    """Expected rendered UI value for a live SOME/IP event, before the manifest unit is appended."""
-
-    service_name: str
-    event_name: str
-    display_value: str
-
-
-def _struct_display(struct_name: str, *values: str) -> str:
-    """Struct events show ``field: value`` pairs, fields from the manifest in definition order."""
-    fields = manifest_helpers.manifest().structs[struct_name]
-    assert len(fields) == len(values), f"{struct_name} has {len(fields)} fields, got {len(values)} values"
-    return ", ".join(f"{field}: {value}" for (field, _), value in zip(fields, values))
-
-
-# One expectation per event of every service, matching E2E_TELEMETRY_SCENARIO in conftest.py.
-# Scaling (divisor) is applied by the backend; the unit and smoothing come from the manifest.
-LIVE_TELEMETRY_EXPECTATIONS: tuple[TelemetryExpectation, ...] = (
-    TelemetryExpectation("EngineService", "CurrentMode", "2"),
-    TelemetryExpectation("EnvApp", "newTempEvent_1", "23.50"),
-    TelemetryExpectation("EnvApp", "newTempEvent_2", "-15.50"),
-    TelemetryExpectation("EnvApp", "newTempEvent_3", "0"),
-    TelemetryExpectation("EnvApp", "newBoardTempEvent1", "31.50"),
-    TelemetryExpectation("EnvApp", "newBoardTempEvent2", "32.80"),
-    TelemetryExpectation("EnvApp", "newBoardTempEvent3", "-4.50"),
-    TelemetryExpectation("EnvApp", "newOxidizerPressEvent", "45.25"),
-    TelemetryExpectation("EnvApp", "newPressureFeedPressEvent", "30.50"),
-    TelemetryExpectation("EnvApp", "newChamberPressEvent1", "18.75"),
-    TelemetryExpectation("SecEnvApp", "newEthanolPressEvent", "32.15"),
-    TelemetryExpectation("SecEnvApp", "newChamberPressEvent2", "19.20"),
-    TelemetryExpectation("SecEnvApp", "newChamberPressEvent3", "19.45"),
-    TelemetryExpectation("SecEnvApp", "newBoardTempEvent1", "28.50"),
-    TelemetryExpectation("SecEnvApp", "newBoardTempEvent2", "29"),
-    TelemetryExpectation("SecEnvApp", "newBoardTempEvent3", "-3.50"),
-    TelemetryExpectation("ServoService", "newOxidizerMainValveEvent", "1"),
-    TelemetryExpectation("ServoService", "newOxidizerVentValveEvent", "0"),
-    TelemetryExpectation("ServoService", "newOxidizerDumpValveEvent", "1"),
-    TelemetryExpectation("ServoService", "newPressureFeedMainValveEvent", "1"),
-    TelemetryExpectation("ServoService", "newPressureFeedVentValveEvent", "0"),
-    TelemetryExpectation("SecServoService", "newEthanolMainValveEvent", "1"),
-    TelemetryExpectation("SecServoService", "newEthanolVentValveEvent", "0"),
-    TelemetryExpectation("PrimerService", "primeStatusEvent", "1"),
-    TelemetryExpectation("FileLoggerApp", "LoggingState", "1"),
-    TelemetryExpectation("SysStatService", "NewSystemUsage", _struct_display("SysStatType", "42.5", "31.25", "68.75")),
-    # The backend sends the shortest decimal that round-trips the float32: 52.2296756 -> 52.229675.
-    TelemetryExpectation("GPSService", "GPSStatusEvent", _struct_display("GPSDataStructure", "52.229675", "21.01224", "125.375")),
-    TelemetryExpectation(
-        "GPSService", "GPSRMCStatusEvent", _struct_display("GPSRMCDataStructure", "52.229675", "21.01224", "15.625", "182.345")
-    ),
-    TelemetryExpectation("GPSService", "GPSVTGStatusEvent", _struct_display("GPSVTGDataStructure", "185.25", "16.5")),
-    TelemetryExpectation("RecoveryService", "NewParachuteStatusEvent", "2"),
-    TelemetryExpectation("MainService", "CurrentModeStatusEvent", "3"),
-    TelemetryExpectation("FcSysStatService", "NewSystemUsage", _struct_display("FcSysStatType", "51.25", "23.5", "78.75")),
-    TelemetryExpectation("EnvAppFc", "newBoardTempEvent_1", "26.50"),
-    TelemetryExpectation("EnvAppFc", "newBoardTempEvent_2", "27.20"),
-    TelemetryExpectation("EnvAppFc", "newBoardTempEvent_3", "-5"),
-    TelemetryExpectation("EnvAppFc", "newBME280Event", _struct_display("BME280DataStructure", "24.125", "55.375", "1234.567")),
-    TelemetryExpectation("EnvAppFc", "newIMUEvent", _struct_display("IMUDataStructure", "0.25", "-0.5", "0.75", "0", "-0.25", "9.75")),
-    TelemetryExpectation(
-        "RadioService", "RadioStatusEvent", _struct_display("RadioDataType", "300", "512", "195", "190", "85", "30", "32")
-    ),
-    TelemetryExpectation("FcFileLoggerApp", "LoggingState", "1"),
-    TelemetryExpectation(
-        "FcRadioService", "RadioStatusEvent", _struct_display("RadioDataType", "4660", "1281", "180", "175", "90", "40", "42")
-    ),
-    TelemetryExpectation("FcRadioService", "GSEOxidizerTankPressEvent", "1234"),
-    TelemetryExpectation("FcRadioService", "GSERocketMassEvent", "-321"),
-    TelemetryExpectation("FcRadioService", "GSEPressureFeedSystemTankPressEvent", "2345"),
-    TelemetryExpectation("ApogeeDetectService", "newApogeeDetected", "true"),
-    TelemetryExpectation("ApogeeDetectService", "newMainParachuteDetected", "false"),
-)
-
-
-def test_every_manifest_event_has_a_telemetry_expectation() -> None:
-    """Adding an event upstream must add an expectation here, so no rendered event goes unchecked."""
-    covered_events = [(item.service_name, item.event_name) for item in LIVE_TELEMETRY_EXPECTATIONS]
-    catalog_events = [(svc.name, ev.name) for svc in UI_SERVICES for ev in svc.events]
-    assert sorted(covered_events) == sorted(catalog_events)
-
-
-def test_live_someip_telemetry_renders_scaled_values_in_browser(
+def test_should_render_every_live_event_and_no_null_when_telemetry_flows_e2e(
     e2e_stack: FullE2EStack,
     page: Page,
 ) -> None:
-    """Verify every live SOME/IP event of every service renders its exact value and unit."""
+    # given
+    events = [(service.name, event.name) for service in UI_SERVICES for event in service.events]
+    pinned = {key: pinned_display(*key) for key in events}
+    expected = (
+        {key: True if display is None else shown_event_label(*key, display) for key, display in pinned.items()},
+        (0, 0),
+    )
+
+    # when
     page.goto(f"{e2e_stack.base_url}/", wait_until="domcontentloaded")
     wait_for_flutter_ready(page)
+    shown = {key: _shown(page, key, display) for key, display in pinned.items()}
+    nulls = (page.get_by_text(re.compile(r":\s*null\b", re.IGNORECASE)).count(), page.get_by_text("null", exact=True).count())
 
-    # Verify every expected service + event semantic label updates to the exact rendered value.
-    for item in LIVE_TELEMETRY_EXPECTATIONS:
-        expect_event_value(
-            page,
-            item.service_name,
-            item.event_name,
-            item.display_value,
-            timeout=20_000,
-        )
+    # then
+    assert (shown, nulls) == expected
 
-    # Zero literal 'null' text may appear anywhere in the rendered telemetry UI.
-    expect(page.get_by_text(re.compile(r":\s*null\b", re.IGNORECASE))).to_have_count(0)
-    expect(page.get_by_text("null", exact=True)).to_have_count(0)
+
+def _shown(page: Page, key: tuple[str, str], display: str | None) -> str | bool | None:
+    """A pinned event's exact text; for any other event, whether it shows a value."""
+    label = event_label(page, *key)
+    if display is None:
+        accept = shows_a_value(*key)
+        text = observed_text(label, accept)
+        return text is not None and accept(text)
+    wanted = shown_event_label(*key, display)
+    return observed_text(label, lambda text: text == wanted)

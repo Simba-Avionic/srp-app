@@ -27,6 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 NGINX_TEMPLATE_PATH = REPO_ROOT / "desktop" / "nginx" / "nginx.conf.template"
 ENTRYPOINT_PATH = REPO_ROOT / "desktop" / "docker-entrypoint.sh"
 REPO_LOGS_DIR = REPO_ROOT / "logs"
+SOCKETIO_LIFECYCLE_EVENTS = frozenset({"connect", "disconnect"})
 
 def _skip_or_fail_in_ci(reason: str) -> NoReturn:
     """In CI (CI=true), fail explicitly instead of silently skipping validation."""
@@ -35,8 +36,8 @@ def _skip_or_fail_in_ci(reason: str) -> NoReturn:
     pytest.skip(reason)
 
 
-def _inspect_api_app_routes_isolated(tmp_path: Path) -> tuple[list[str], list[str]]:
-    """Inspect api.app OpenAPI paths & Socket.IO namespaces in an isolated subprocess."""
+def _inspect_api_app_routes_isolated(tmp_path: Path) -> tuple[list[str], dict[str, set[str]]]:
+    """Inspect api.app OpenAPI paths and the Socket.IO event handlers of each namespace in an isolated subprocess."""
     csv_dir = tmp_path / "isolated_csv"
     logs_dir = tmp_path / "isolated_logs"
     env = os.environ.copy()
@@ -47,8 +48,8 @@ def _inspect_api_app_routes_isolated(tmp_path: Path) -> tuple[list[str], list[st
         "import json; "
         "import api.app as backend_app; "
         "paths = sorted(backend_app.app.openapi()['paths'].keys()); "
-        "namespaces = sorted(ns for ns in backend_app.sio.handlers.keys() if ns and ns != '/'); "
-        "print(json.dumps({'openapi_paths': paths, 'sio_namespaces': namespaces}))"
+        "handlers = {ns: sorted(events) for ns, events in backend_app.sio.handlers.items() if ns and ns != '/'}; "
+        "print(json.dumps({'openapi_paths': paths, 'sio_handlers': handlers}))"
     )
     proc = subprocess.run(
         [sys.executable, "-c", script],
@@ -64,7 +65,8 @@ def _inspect_api_app_routes_isolated(tmp_path: Path) -> tuple[list[str], list[st
         f"stdout: {proc.stdout}\nstderr: {proc.stderr}"
     )
     payload = json.loads(proc.stdout.strip().splitlines()[-1])
-    return payload["openapi_paths"], payload["sio_namespaces"]
+    handlers = {namespace: set(events) - SOCKETIO_LIFECYCLE_EVENTS for namespace, events in payload["sio_handlers"].items()}
+    return payload["openapi_paths"], handlers
 
 
 def _extract_location_block(template: str, location_prefix: str) -> str:
@@ -145,29 +147,23 @@ def _run_isolated_entrypoint(
     return config_json_path, rendered_conf_path, proc
 
 
-def test_backend_serves_exactly_the_manifest_routes_and_namespaces(
+def test_should_serve_exactly_the_manifest_routes_and_event_handlers_when_the_app_is_imported(
     tmp_path: Path,
 ) -> None:
-    """Every manifest method is a POST route and every service a Socket.IO namespace; nginx forwards them all via @backend."""
-    repo_logs_before = (
-        {p.name for p in REPO_LOGS_DIR.iterdir()} if REPO_LOGS_DIR.is_dir() else set()
+    # given
+    repo_logs_before = {p.name for p in REPO_LOGS_DIR.iterdir()} if REPO_LOGS_DIR.is_dir() else set()
+    expected = (
+        {f"/{service.slug}/{method.slug}" for service in manifest_helpers.services() for method in service.methods},
+        {f"/{service.slug}": {event.slug for event in service.events} for service in manifest_helpers.services()},
+        repo_logs_before,
     )
 
-    openapi_paths, sio_namespaces = _inspect_api_app_routes_isolated(tmp_path)
+    # when
+    openapi_paths, sio_handlers = _inspect_api_app_routes_isolated(tmp_path)
+    repo_logs_after = {p.name for p in REPO_LOGS_DIR.iterdir()} if REPO_LOGS_DIR.is_dir() else set()
 
-    repo_logs_after = (
-        {p.name for p in REPO_LOGS_DIR.iterdir()} if REPO_LOGS_DIR.is_dir() else set()
-    )
-    assert repo_logs_after == repo_logs_before, (
-        f"Inspecting api.app polluted repo logs/: new files {repo_logs_after - repo_logs_before}"
-    )
-
-    expected_method_routes = {
-        f"/{service.slug}/{method.slug}" for service in manifest_helpers.services() for method in service.methods
-    }
-    service_routes = {path for path in openapi_paths if not path.startswith("/save")}
-    assert service_routes == expected_method_routes
-    assert set(sio_namespaces) == set(manifest_helpers.namespaces())
+    # then
+    assert ({path for path in openapi_paths if not path.startswith("/save")}, sio_handlers, repo_logs_after) == expected
 
 
 def test_nginx_template_socketio_and_static_first_fallback_to_backend() -> None:

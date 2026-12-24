@@ -8,17 +8,21 @@ import pytest
 from playwright.sync_api import Page, Route, WebSocket, expect
 
 from tests.e2e_web.conftest import (
+    E2E_SAMPLES,
     UI_SERVICES,
     FullE2EStack,
     PageErrorTracker,
     enter_password_and_submit,
+    expect_event_shows_a_value,
     expect_event_value,
     expect_method_result,
     login_as_admin,
+    pinned_display,
     semantic_button,
     service_action_button,
     wait_for_flutter_ready,
 )
+from tests.manifest_helpers import first_of_each
 
 pytestmark = [
     pytest.mark.e2e_web,
@@ -28,6 +32,20 @@ pytestmark = [
 ]
 
 TOTAL_UI_EVENTS = sum(len(svc.events) for svc in UI_SERVICES)
+
+
+# The first event of each of the first two services: live telemetry is flowing on more than one namespace.
+TELEMETRY_PROBES = first_of_each(E2E_SAMPLES, key=lambda sample: sample.service.name)[:2]
+
+
+def _expect_telemetry(page: Page, *, timeout: int = 15_000) -> None:
+    """The probe events show their exact pinned text, or any value when the definition no longer has the pin."""
+    for sample in TELEMETRY_PROBES:
+        display_value = pinned_display(sample.service.name, sample.event.name)
+        if display_value is None:
+            expect_event_shows_a_value(page, sample.service.name, sample.event.name, timeout=timeout)
+        else:
+            expect_event_value(page, sample.service.name, sample.event.name, display_value, timeout=timeout)
 
 
 def test_zero_console_or_page_errors_across_full_navigation_lifecycle(
@@ -134,8 +152,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
     # 1. Initial load in Spectator mode -> exactly TOTAL_UI_EVENTS open WebSockets
     page.goto(f"{e2e_stack.base_url}/", wait_until="domcontentloaded")
     wait_for_flutter_ready(page)
-    expect_event_value(page, "EngineService", "CurrentMode", "2", timeout=20_000)
-    expect_event_value(page, "EnvApp", "newTempEvent_1", "23.50", timeout=15_000)
+    _expect_telemetry(page, timeout=20_000)
     _wait_for_sockets_to_settle(
         page,
         open_sockets,
@@ -162,7 +179,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
     expect(back_buttons).to_have_count(2, timeout=10_000)
     back_buttons.nth(1).click()
     expect(page.get_by_role("heading", name="SRP-APP (Podgląd)", exact=True)).to_be_visible(timeout=15_000)
-    expect_event_value(page, "EngineService", "CurrentMode", "2", timeout=15_000)
+    _expect_telemetry(page)
     _wait_for_sockets_to_settle(
         page,
         open_sockets,
@@ -192,8 +209,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
         # 3b. Login -> Admin AppShell: bounded to single active AppShell (== TOTAL_UI_EVENTS)
         enter_password_and_submit(page, e2e_stack.admin_password)
         expect(page.get_by_role("heading", name="SRP-APP (Admin)", exact=True)).to_be_visible(timeout=15_000)
-        expect_event_value(page, "EngineService", "CurrentMode", "2", timeout=15_000)
-        expect_event_value(page, "EnvApp", "newTempEvent_1", "23.50", timeout=15_000)
+        _expect_telemetry(page)
         _wait_for_sockets_to_settle(
             page,
             open_sockets,
@@ -208,7 +224,7 @@ def test_websocket_connections_close_cleanly_across_login_logout_cycles(
         closed_before_logout = total_closed
         semantic_button(page, "Wyloguj z trybu Admin").click()
         expect(page.get_by_role("heading", name="SRP-APP (Podgląd)", exact=True)).to_be_visible(timeout=15_000)
-        expect_event_value(page, "EngineService", "CurrentMode", "2", timeout=15_000)
+        _expect_telemetry(page)
 
         deadline = time.monotonic() + 10.0
         while (total_closed - closed_before_logout) < TOTAL_UI_EVENTS and time.monotonic() < deadline:

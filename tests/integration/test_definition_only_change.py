@@ -24,6 +24,7 @@ import pytest
 import socketio
 
 from tests.harness import SrpBackendProcess, SrpSimulatorProcess
+from tests.manifest_helpers import typed
 
 pytestmark = [pytest.mark.integration, pytest.mark.someip, pytest.mark.timeout(180)]
 
@@ -50,7 +51,6 @@ STRUCT_PROOF_SERVICE_ID = 0x0FA2
 STRUCT_PROOF_TYPE = "ProofTelemetryStruct"
 STRUCT_PROOF_METHOD = "ReadSnapshot"
 STRUCT_PROOF_EVENT = "snapshotEvent"
-STRUCT_PROOF_FIELDS = ("signed_delta", "counter", "ratio", "healthy")
 STRUCT_EVENT_INPUT: dict[str, Any] = {
     "signed_delta": -42,
     "counter": 51234,
@@ -65,6 +65,16 @@ ARRAY_PROOF_SERVICE_ID = 0x0FA3
 ARRAY_PROOF_EVENT = "blobEvent"
 ARRAY_EVENT_INPUT: dict[str, Any] = {"length": 2, "data": [9, 8, 0, 0]}
 ARRAY_EVENT_EXPECTED: list[Any] = [2, [9, 8, 0, 0]]
+# Types any definition may drop: a bool and a plain integer, tested here on a service of their own.
+TYPES_PROOF_SERVICE = "TypesProofService"
+TYPES_PROOF_SERVICE_ID = 0x0FA4
+TYPES_PROOF_EVENTS: dict[str, tuple[str, Any]] = {
+    "flagOnEvent": ("bool", True),
+    "flagOffEvent": ("bool", False),
+    "countEvent": ("uint16", 0),
+    "offsetEvent": ("int16", -300),
+}
+TYPES_PROOF_CELLS = {"flagOnEvent": "True", "flagOffEvent": "False", "countEvent": "0", "offsetEvent": "-300"}
 
 
 def make_proof_service_definition() -> dict[str, Any]:
@@ -186,6 +196,25 @@ def make_array_proof_service_definition() -> dict[str, Any]:
     }
 
 
+def make_types_proof_service_definition() -> dict[str, Any]:
+    return {
+        "include": [],
+        "package": "srp.apps",
+        "someip": {
+            TYPES_PROOF_SERVICE: {
+                "service_id": TYPES_PROOF_SERVICE_ID,
+                "major_version": 1,
+                "minor_version": 0,
+                "methods": {},
+                "events": {
+                    name: {"id": 0x8001 + index, "data_structure": {"out": {"type": type_name}}}
+                    for index, (name, (type_name, _value)) in enumerate(TYPES_PROOF_EVENTS.items())
+                },
+            }
+        },
+    }
+
+
 def make_regenerated_copy(
     repo_root: Path,
     system_definition_dir: Path,
@@ -242,6 +271,25 @@ async def read_event_over_socketio(base_url: str, namespace: str, event_slug: st
     finally:
         if client.connected:
             await client.disconnect()
+
+
+async def record_csv_cells(base_url: str, columns: list[str]) -> dict[str, str] | None:
+    """Record CSV rows until the last row has a value in every column; that row's cells, or None on timeout."""
+    async with httpx.AsyncClient(base_url=base_url, timeout=TELEMETRY_TIMEOUT_S) as client:
+        await client.post("/save/reset")
+        await client.post("/save/start")
+        try:
+            deadline = time.monotonic() + TELEMETRY_TIMEOUT_S
+            while time.monotonic() < deadline:
+                await asyncio.sleep(POLL_INTERVAL_S)
+                header, *rows = (await client.get("/save/data")).json()["rows"] or [[]]
+                if rows and all(column in header for column in columns):
+                    cells = {column: rows[-1][header.index(column)] for column in columns}
+                    if all(cells.values()):
+                        return cells
+            return None
+        finally:
+            await client.post("/save/stop")
 
 
 async def call_method_over_rest(base_url: str, path: str, body: dict[str, Any]) -> tuple[int, Any]:
@@ -419,8 +467,8 @@ async def test_should_serve_custom_struct_event_and_method_output_when_only_defi
     method_slug = STRUCT_PROOF_METHOD.lower()
     event_slug = STRUCT_PROOF_EVENT.lower()
     expected = {
-        "socketio_value": STRUCT_EVENT_EXPECTED,
-        "rest_reply": (httpx.codes.OK, {"result": STRUCT_METHOD_EXPECTED}),
+        "socketio_value": typed(STRUCT_EVENT_EXPECTED),
+        "rest_reply": (httpx.codes.OK, typed({"result": STRUCT_METHOD_EXPECTED})),
         "ecu_call": f"{STRUCT_PROOF_SERVICE}.{STRUCT_PROOF_METHOD}()",
         "csv_value": str(STRUCT_EVENT_EXPECTED),
     }
@@ -432,8 +480,8 @@ async def test_should_serve_custom_struct_event_and_method_output_when_only_defi
     ecu_call = await find_ecu_call(sim, log_offset, re.compile(rf"{STRUCT_PROOF_SERVICE}\.{STRUCT_PROOF_METHOD}\(\)"))
     csv_value = await record_csv_value(backend.base_url, f"{service_slug}_{event_slug}")
     observed = {
-        "socketio_value": socketio_value,
-        "rest_reply": rest_reply,
+        "socketio_value": typed(socketio_value),
+        "rest_reply": (rest_reply[0], typed(rest_reply[1])),
         "ecu_call": ecu_call,
         "csv_value": csv_value,
     }
@@ -507,43 +555,41 @@ async def test_should_send_struct_inputs_and_stream_arrays_when_only_the_definit
     assert observed == expected
 
 
-def test_should_declare_custom_services_and_structs_in_dart_when_regenerating(
+async def test_should_serve_bools_and_plain_integers_with_their_exact_type_and_cell_text_when_only_the_definition_declares_them(
     repo_root: Path,
     system_definition_dir: Path,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sim_factory: Callable[..., SrpSimulatorProcess],
+    backend_factory: Callable[..., SrpBackendProcess],
 ) -> None:
     # given
-    app_root, _definition_root = make_regenerated_copy(
+    app_root, definition_root = make_regenerated_copy(
         repo_root,
         system_definition_dir,
         tmp_path,
-        extra_definitions={
-            "methods_only_service/service.json": make_methods_only_service_definition(),
-            "struct_proof_service/service.json": make_struct_proof_service_definition(),
-        },
+        extra_definitions={"types_proof_service/service.json": make_types_proof_service_definition()},
     )
-    expected_fields = ", ".join(f'"{field}"' for field in STRUCT_PROOF_FIELDS)
-    expected = {
-        "declares_methods_only_service": True,
-        "declares_int32_method": True,
-        "declares_float64_method": True,
-        "declares_bool_method": True,
-        "declares_empty_events": True,
-        "declares_struct_service": True,
-        "declares_struct_fields": True,
+    monkeypatch.setenv("SRP_USE_BUILTIN_SIMULATOR", "1")
+    monkeypatch.setenv("SYSTEM_DEFINITION_DIR", str(definition_root))
+    scenario = {
+        TYPES_PROOF_SERVICE: [
+            {"event": name, "value": value, "seconds_after_start": EVENT_DELAY_S} for name, (_type, value) in TYPES_PROOF_EVENTS.items()
+        ]
     }
+    sim_factory(scenario=scenario)
+    backend = backend_factory(app_root=app_root)
+    service_slug = TYPES_PROOF_SERVICE.lower()
+    expected = (
+        {name: typed(value) for name, (_type, value) in TYPES_PROOF_EVENTS.items()},
+        {f"{service_slug}_{name.lower()}": cell for name, cell in TYPES_PROOF_CELLS.items()},
+    )
 
     # when
-    dart_text = (app_root / GENERATED_DART).read_text(encoding="utf-8")
-    observed = {
-        "declares_methods_only_service": f'ServiceDef(\n    name: "{METHODS_ONLY_SERVICE}",' in dart_text,
-        "declares_int32_method": 'inType: "int32",' in dart_text,
-        "declares_float64_method": 'inType: "float64",' in dart_text,
-        "declares_bool_method": 'inType: "bool",' in dart_text,
-        "declares_empty_events": "events: []," in dart_text,
-        "declares_struct_service": f'ServiceDef(\n    name: "{STRUCT_PROOF_SERVICE}",' in dart_text,
-        "declares_struct_fields": f"fields: [{expected_fields}]," in dart_text,
+    served = {
+        name: typed(await read_event_over_socketio(backend.base_url, f"/{service_slug}", name.lower())) for name in TYPES_PROOF_EVENTS
     }
+    cells = await record_csv_cells(backend.base_url, [f"{service_slug}_{name.lower()}" for name in TYPES_PROOF_EVENTS])
 
     # then
-    assert observed == expected
+    assert (served, cells) == expected

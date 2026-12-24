@@ -7,7 +7,7 @@ import re
 import shutil
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,11 +27,12 @@ from playwright.sync_api import (
     sync_playwright,
 )
 
+from codegen.model import EventSpec, ServiceSpec, check_value
 from codegen.model import MethodSpec as ManifestMethodSpec
-from codegen.model import ServiceSpec
 from tests import manifest_helpers
 from tests.conftest import REPO_ROOT, LiveSomeIpStack, start_live_someip_stack
 from tests.harness import SrpWebProxyServer
+from tests.manifest_helpers import TelemetrySample, telemetry_sample
 
 pytestmark = [pytest.mark.e2e_web, pytest.mark.slow, pytest.mark.timeout(180)]
 
@@ -52,6 +53,8 @@ UI_SERVICE_NAMES: tuple[str, ...] = tuple(service.name for service in UI_SERVICE
 SEND_SUFFIX = "SEND"
 CONFIRM_SEND_LABEL = "SEND"
 CONFIRM_CANCEL_LABEL = "CANCEL"
+# EventWidget._noValue in desktop/lib/widgets/event_widget.dart.
+NO_VALUE_TEXT = "-"
 
 TEXT_BOX_TAKEOVER_TIMEOUT_S = 10.0
 TEXT_BOX_TAKEOVER_POLL_MS = 20
@@ -65,8 +68,10 @@ def method_button_suffixes(method: ManifestMethodSpec) -> tuple[str, ...]:
     return (SEND_SUFFIX,)
 
 
-# Deterministic SOME/IP scenario giving every event of every UI service a value (--loop).
-E2E_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
+# Hand-picked values for the events the definition has today; their exact rendering is pinned in
+# test_live_telemetry_e2e.py. Any other event, or one whose type no longer fits the value, gets its
+# manifest_helpers sample, so a definition change needs no edit here.
+_PINNED_TELEMETRY: dict[str, list[dict[str, Any]]] = {
     "EngineService": [
         {"event": "CurrentMode", "value": 2, "seconds_after_start": 0.25},
     ],
@@ -179,6 +184,116 @@ E2E_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = {
         {"event": "newMainParachuteDetected", "value": False, "seconds_after_start": 0.25},
     ],
 }
+
+
+def _fits(event: EventSpec, value: Any) -> bool:
+    fields = manifest_helpers.manifest().structs.get(event.type)
+    if fields is not None:
+        return isinstance(value, dict) and list(value) == [field for field, _ in fields]
+    try:
+        check_value(event.type, value, event.name)
+    except ValueError:
+        return False
+    return True
+
+
+def _e2e_samples() -> tuple[tuple[TelemetrySample, ...], frozenset[tuple[str, str]]]:
+    pinned = {(service_name, entry["event"]): entry["value"] for service_name, entries in _PINNED_TELEMETRY.items() for entry in entries}
+    samples = []
+    used: set[tuple[str, str]] = set()
+    for sample in manifest_helpers.telemetry_samples():
+        key = (sample.service.name, sample.event.name)
+        if key in pinned and _fits(sample.event, pinned[key]):
+            sample = telemetry_sample(sample.service, sample.event, pinned[key])
+            used.add(key)
+        samples.append(sample)
+    return tuple(samples), frozenset(used)
+
+
+# Every event of every UI service carries a value: the pinned one where it fits, else its sample (--loop).
+E2E_SAMPLES, PINNED_EVENTS = _e2e_samples()
+E2E_TELEMETRY_SCENARIO: dict[str, list[dict[str, Any]]] = manifest_helpers.telemetry_scenario(E2E_SAMPLES)
+
+
+@dataclass(frozen=True)
+class TelemetryExpectation:
+    """Expected rendered UI value for a live SOME/IP event, before the manifest unit is appended.
+
+    A struct event gives one value per field; the field names come from the manifest when the test runs,
+    so a renamed struct type or field never breaks this table.
+    """
+
+    service_name: str
+    event_name: str
+    display_value: str | tuple[str, ...]
+
+    def shown(self, struct_name: str) -> str:
+        if isinstance(self.display_value, str):
+            return self.display_value
+        fields = manifest_helpers.manifest().structs[struct_name]
+        return ", ".join(f"{field}: {value}" for (field, _), value in zip(fields, self.display_value, strict=True))
+
+
+# Exact rendering of the hand-picked values in conftest.py, for the events that still carry them (PINNED_EVENTS).
+# Scaling (divisor) is applied by the backend; the unit and smoothing come from the manifest.
+PINNED_TELEMETRY_EXPECTATIONS: tuple[TelemetryExpectation, ...] = (
+    TelemetryExpectation("EngineService", "CurrentMode", "2"),
+    TelemetryExpectation("EnvApp", "newTempEvent_1", "23.50"),
+    TelemetryExpectation("EnvApp", "newTempEvent_2", "-15.50"),
+    TelemetryExpectation("EnvApp", "newTempEvent_3", "0"),
+    TelemetryExpectation("EnvApp", "newBoardTempEvent1", "31.50"),
+    TelemetryExpectation("EnvApp", "newBoardTempEvent2", "32.80"),
+    TelemetryExpectation("EnvApp", "newBoardTempEvent3", "-4.50"),
+    TelemetryExpectation("EnvApp", "newOxidizerPressEvent", "45.25"),
+    TelemetryExpectation("EnvApp", "newPressureFeedPressEvent", "30.50"),
+    TelemetryExpectation("EnvApp", "newChamberPressEvent1", "18.75"),
+    TelemetryExpectation("SecEnvApp", "newEthanolPressEvent", "32.15"),
+    TelemetryExpectation("SecEnvApp", "newChamberPressEvent2", "19.20"),
+    TelemetryExpectation("SecEnvApp", "newChamberPressEvent3", "19.45"),
+    TelemetryExpectation("SecEnvApp", "newBoardTempEvent1", "28.50"),
+    TelemetryExpectation("SecEnvApp", "newBoardTempEvent2", "29"),
+    TelemetryExpectation("SecEnvApp", "newBoardTempEvent3", "-3.50"),
+    TelemetryExpectation("ServoService", "newOxidizerMainValveEvent", "1"),
+    TelemetryExpectation("ServoService", "newOxidizerVentValveEvent", "0"),
+    TelemetryExpectation("ServoService", "newOxidizerDumpValveEvent", "1"),
+    TelemetryExpectation("ServoService", "newPressureFeedMainValveEvent", "1"),
+    TelemetryExpectation("ServoService", "newPressureFeedVentValveEvent", "0"),
+    TelemetryExpectation("SecServoService", "newEthanolMainValveEvent", "1"),
+    TelemetryExpectation("SecServoService", "newEthanolVentValveEvent", "0"),
+    TelemetryExpectation("PrimerService", "primeStatusEvent", "1"),
+    TelemetryExpectation("FileLoggerApp", "LoggingState", "1"),
+    TelemetryExpectation("SysStatService", "NewSystemUsage", ("42.5", "31.25", "68.75")),
+    # The backend sends the shortest decimal that round-trips the float32: 52.2296756 -> 52.229675.
+    TelemetryExpectation("GPSService", "GPSStatusEvent", ("52.229675", "21.01224", "125.375")),
+    TelemetryExpectation("GPSService", "GPSRMCStatusEvent", ("52.229675", "21.01224", "15.625", "182.345")),
+    TelemetryExpectation("GPSService", "GPSVTGStatusEvent", ("185.25", "16.5")),
+    TelemetryExpectation("RecoveryService", "NewParachuteStatusEvent", "2"),
+    TelemetryExpectation("MainService", "CurrentModeStatusEvent", "3"),
+    TelemetryExpectation("FcSysStatService", "NewSystemUsage", ("51.25", "23.5", "78.75")),
+    TelemetryExpectation("EnvAppFc", "newBoardTempEvent_1", "26.50"),
+    TelemetryExpectation("EnvAppFc", "newBoardTempEvent_2", "27.20"),
+    TelemetryExpectation("EnvAppFc", "newBoardTempEvent_3", "-5"),
+    TelemetryExpectation("EnvAppFc", "newBME280Event", ("24.125", "55.375", "1234.567")),
+    TelemetryExpectation("EnvAppFc", "newIMUEvent", ("0.25", "-0.5", "0.75", "0", "-0.25", "9.75")),
+    TelemetryExpectation("RadioService", "RadioStatusEvent", ("300", "512", "195", "190", "85", "30", "32")),
+    TelemetryExpectation("FcFileLoggerApp", "LoggingState", "1"),
+    TelemetryExpectation("FcRadioService", "RadioStatusEvent", ("4660", "1281", "180", "175", "90", "40", "42")),
+    TelemetryExpectation("FcRadioService", "GSEOxidizerTankPressEvent", "1234"),
+    TelemetryExpectation("FcRadioService", "GSERocketMassEvent", "-321"),
+    TelemetryExpectation("FcRadioService", "GSEPressureFeedSystemTankPressEvent", "2345"),
+    TelemetryExpectation("ApogeeDetectService", "newApogeeDetected", "true"),
+    TelemetryExpectation("ApogeeDetectService", "newMainParachuteDetected", "false"),
+)
+
+
+def pinned_display(service_name: str, event_name: str) -> str | None:
+    """The exact text pinned for an event that still carries its hand-picked value, else None."""
+    if (service_name, event_name) not in PINNED_EVENTS:
+        return None
+    for item in PINNED_TELEMETRY_EXPECTATIONS:
+        if (item.service_name, item.event_name) == (service_name, event_name):
+            return item.shown(manifest_helpers.event(service_name, event_name).type)
+    return None
 
 
 @dataclass
@@ -480,6 +595,48 @@ def expect_event_value(
     shown = expected_display if unit is None else f"{expected_display} {unit}"
     exact_label = f"{service_name} {event_name}: {shown}"
     expect(service_card(page, service_name).get_by_text(exact_label, exact=True)).to_be_visible(timeout=timeout)
+
+
+TEXT_POLL_MS = 100
+
+
+def observed_text(locator: Locator, accept: Callable[[str], bool], *, timeout: int = 20_000) -> str | None:
+    """Poll the first element's text until ``accept`` takes it; return the last text seen (None if never shown).
+
+    For tests that compare what the page shows against an expected value in one assert, instead of asserting while waiting.
+    """
+    page = locator.page
+    deadline = time.monotonic() + timeout / 1000
+    text: str | None = None
+    while True:
+        if locator.count():
+            text = locator.first.text_content()
+            if text is not None and accept(text):
+                return text
+        if time.monotonic() > deadline:
+            return text
+        page.wait_for_timeout(TEXT_POLL_MS)
+
+
+def event_label(page: Page, service_name: str, event_name: str) -> Locator:
+    return service_card(page, service_name).get_by_text(re.compile(rf"^{re.escape(service_name)} {re.escape(event_name)}: "))
+
+
+def shown_event_label(service_name: str, event_name: str, display_value: str) -> str:
+    """The exact text of an EventWidget showing ``display_value``, with the event's manifest unit if any."""
+    unit = manifest_helpers.event(service_name, event_name).unit
+    return f"{service_name} {event_name}: {display_value if unit is None else f'{display_value} {unit}'}"
+
+
+def shows_a_value(service_name: str, event_name: str) -> Callable[[str], bool]:
+    placeholder = f"{service_name} {event_name}: {NO_VALUE_TEXT}"
+    return lambda text: text != placeholder
+
+
+def expect_event_shows_a_value(page: Page, service_name: str, event_name: str, *, timeout: int = 20_000) -> None:
+    """Assert that an EventWidget shows a value instead of its placeholder."""
+    shown = re.compile(rf"^{re.escape(service_name)} {re.escape(event_name)}: (?!{re.escape(NO_VALUE_TEXT)}$).+$")
+    expect(service_card(page, service_name).get_by_text(shown)).to_be_visible(timeout=timeout)
 
 
 def expect_method_result(

@@ -6,7 +6,7 @@ from tests import manifest_helpers
 from tests.e2e_web.conftest import E2E_TELEMETRY_SCENARIO
 from tests.integration.test_csv_durability import CSV_TEST_SCENARIO
 from tests.integration.test_safety_and_failure_modes import SAFETY_SCENARIO
-from tests.integration.test_socketio_events_someip import HAND_WRITTEN_TELEMETRY_SCENARIO
+from tests.integration.test_socketio_events_someip import TELEMETRY_SCENARIO
 from tests.manifest_helpers import raw_payload_type, read_raw_definition, scenario_mismatches
 
 pytestmark = pytest.mark.unit
@@ -20,7 +20,8 @@ CONFIRMED_COMMANDS = {
     ("RecoveryService", "OpenReefedParachute", None),
     ("RecoveryService", "UnreefeParachute", None),
 }
-ENV_APP_SCALING = {
+# Only events the overlay names, so a definition-only change never edits this table.
+SCALED_EVENTS = {
     ("EnvApp", "newTempEvent_1"): (10, "°C"),
     ("EnvApp", "newTempEvent_2"): (10, "°C"),
     ("EnvApp", "newTempEvent_3"): (10, "°C"),
@@ -33,11 +34,15 @@ ENV_APP_SCALING = {
     ("EnvAppFc", "newBoardTempEvent_1"): (10, "°C"),
     ("EnvAppFc", "newBoardTempEvent_2"): (10, "°C"),
     ("EnvAppFc", "newBoardTempEvent_3"): (10, "°C"),
-    ("EnvAppFc", "newBME280Event"): (None, None),
-    ("EnvAppFc", "newIMUEvent"): (None, None),
+    ("SecEnvApp", "newBoardTempEvent1"): (10, "°C"),
+    ("SecEnvApp", "newBoardTempEvent2"): (10, "°C"),
+    ("SecEnvApp", "newBoardTempEvent3"): (10, "°C"),
+    ("SecEnvApp", "newEthanolPressEvent"): (100, "bar"),
+    ("SecEnvApp", "newChamberPressEvent2"): (100, "bar"),
+    ("SecEnvApp", "newChamberPressEvent3"): (100, "bar"),
 }
-ENV_APP_SERVICES = frozenset(service_name for service_name, _ in ENV_APP_SCALING)
-HAND_WRITTEN_SCENARIOS = (HAND_WRITTEN_TELEMETRY_SCENARIO, CSV_TEST_SCENARIO, SAFETY_SCENARIO, E2E_TELEMETRY_SCENARIO)
+# Every scenario a test plays, so a scenario never names an event or struct field the definition lacks.
+SCENARIOS = (TELEMETRY_SCENARIO, CSV_TEST_SCENARIO, SAFETY_SCENARIO, E2E_TELEMETRY_SCENARIO)
 
 
 def test_should_list_every_definition_service_method_and_event_when_reading_the_manifest():
@@ -99,28 +104,28 @@ def test_should_ask_for_confirmation_exactly_on_the_pinned_commands_when_reading
     assert confirmed == expected
 
 
-def test_should_scale_the_env_app_events_by_the_pinned_divisors_when_reading_the_manifest():
+def test_should_scale_exactly_the_pinned_events_by_the_pinned_divisors_when_reading_the_manifest():
     # given
-    expected = ENV_APP_SCALING
+    expected = SCALED_EVENTS
 
     # when
     scaled = {
         (service.name, event.name): (event.divisor, event.unit)
         for service in manifest_helpers.services()
-        if service.name in ENV_APP_SERVICES
         for event in service.events
+        if event.divisor is not None or event.unit is not None
     }
 
     # then
     assert scaled == expected
 
 
-def test_should_name_only_defined_events_and_struct_fields_when_a_test_scenario_is_written_by_hand():
+def test_should_name_only_defined_events_and_struct_fields_when_a_test_plays_a_scenario():
     # given
     expected: list[str] = []
 
     # when
-    mismatches = [mismatch for scenario in HAND_WRITTEN_SCENARIOS for mismatch in scenario_mismatches(scenario)]
+    mismatches = [mismatch for scenario in SCENARIOS for mismatch in scenario_mismatches(scenario)]
 
     # then
     assert mismatches == expected

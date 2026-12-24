@@ -6,10 +6,10 @@ from typing import Any
 
 import pytest
 
-from codegen.model import MethodSpec, load_manifest
+from codegen.model import MethodSpec
 from codegen.overlay import Option
 from proxy.app.codec import Codec, CodecError, InputError
-from tests.manifest_helpers import MANIFEST_PATH
+from tests.manifest_helpers import typed
 
 pytestmark = pytest.mark.unit
 
@@ -24,8 +24,26 @@ def make_method(in_type: str, control: str = "text", option_values: tuple[Any, .
     return MethodSpec(name="SetValue", slug=SLUG, id=1, in_type=in_type, out_type="bool", control=control, confirm=False, options=options)
 
 
+# The codec's rules, tested on fixed structs, so a change to the system definition never edits this file.
+STRUCTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "SysStatType": (("mem_usage", "float32"), ("cpu_usage", "float32"), ("disk_utilization", "float32")),
+    "RadioDataType": (
+        ("rxerrors", "uint16"),
+        ("fixed", "uint16"),
+        ("rssi", "uint8"),
+        ("remrssi", "uint8"),
+        ("txbuf", "uint8"),
+        ("noise", "uint8"),
+        ("remnoise", "uint8"),
+    ),
+    "GPSDataStructure": (("latitude", "float32"), ("longitude", "float32"), ("altitude", "float32")),
+    "GPSVTGDataStructure": (("trueCourse", "float32"), ("relativeSpeed", "float32")),
+    "StatusType": (("offset", "int8"), ("healthy", "bool"), ("armed", "bool"), ("count", "uint16")),
+}
+
+
 def make_codec() -> Codec:
-    return Codec(load_manifest(MANIFEST_PATH).structs)
+    return Codec(STRUCTS)
 
 
 @pytest.mark.parametrize(
@@ -201,9 +219,14 @@ def test_should_encode_little_endian_and_decode_back_when_the_type_is_known(type
         ("GPSDataStructure", struct.pack("<fff", 1.5, math.inf, 2.5), [1.5, None, 2.5]),
         ("float32", struct.pack("<I", FLOAT32_MAX_BITS), 3.4028235e38),
         ("float32", struct.pack("<I", FLOAT32_SIGN_BIT | FLOAT32_MAX_BITS), -3.4028235e38),
+        ("StatusType", struct.pack("<bBBH", -5, 1, 0, 300), [-5, True, False, 300]),
+        ("uint64", struct.pack("<Q", 5_000_000_000), 5_000_000_000),
+        ("int64", struct.pack("<q", -5_000_000_000), -5_000_000_000),
     ],
 )
-def test_should_decode_the_payload_when_it_is_a_struct_or_a_non_finite_float(type_name: str, payload: bytes, expected: Any):
+def test_should_decode_the_exact_value_when_the_payload_is_a_struct_a_64_bit_integer_or_a_non_finite_float(
+    type_name: str, payload: bytes, expected: Any
+):
     # given
     codec = make_codec()
 
@@ -211,7 +234,7 @@ def test_should_decode_the_payload_when_it_is_a_struct_or_a_non_finite_float(typ
     decoded = codec.decode(type_name, payload)
 
     # then
-    assert decoded == expected
+    assert typed(decoded) == typed(expected)
 
 
 def test_should_decode_every_float32_to_a_number_that_packs_back_to_the_same_bits_when_it_is_near_the_maximum():

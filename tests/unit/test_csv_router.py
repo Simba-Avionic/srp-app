@@ -234,3 +234,32 @@ async def test_should_write_a_struct_with_an_array_as_one_quoted_cell_when_an_ev
 
     # then
     assert [rows[0], rows[1][1]] == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0, "0"),
+        (0.0, "0.0"),
+        (-300, "-300"),
+        (2.5, "2.5"),
+        (True, "True"),
+        (False, "False"),
+        (None, ""),
+        ([-5, True, 0.25], "[-5, True, 0.25]"),
+    ],
+)
+async def test_should_write_the_exact_cell_text_when_a_column_holds_a_value(monkeypatch: pytest.MonkeyPatch, value: object, expected: str):
+    # given
+    monkeypatch.setattr(router, "header", router.header)
+    monkeypatch.setattr(router, "_data_columns", router._data_columns)
+    monkeypatch.setattr(router, "collect_data_flag", True)
+    router.set_columns([("first", lambda: value), ("second", lambda: value)])
+
+    # when
+    rows = router.sample_rows()
+    row = await anext(rows)
+    await rows.aclose()
+
+    # then
+    assert row[1:] == [expected, expected]

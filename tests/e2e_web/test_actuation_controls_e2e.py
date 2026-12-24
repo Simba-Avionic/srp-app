@@ -1,12 +1,14 @@
 """Full-stack Playwright E2E actuation tests verifying real UI clicks -> SOME/IP RPCs.
 
 Every case comes from the manifest: one per option of a ``buttons`` method, one SEND for
-``send``, ``text`` and ``form`` methods. The commands in ``CONFIRMED_COMMANDS`` go through the confirm dialog.
+``send``, ``text`` and ``form`` methods. A case the manifest marks ``confirm`` goes through the confirm dialog
+(which commands those are is pinned once, in tests/unit/test_system_definition_contract.py).
 """
 
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,12 +24,14 @@ from tests.e2e_web.conftest import (
     UI_SERVICES,
     FullE2EStack,
     confirm_dialog_button,
-    expect_method_result,
     login_as_admin,
     method_input,
+    observed_text,
     service_action_button,
+    service_card,
     type_into_text_box,
 )
+from tests.manifest_helpers import typed
 
 pytestmark = [
     pytest.mark.e2e_web,
@@ -36,12 +40,13 @@ pytestmark = [
     pytest.mark.timeout(180),
 ]
 
-TEXT_CONTROL_SAMPLE = "1"
-# The UI shows this many leading values of an array (desktop/lib/utils/format_utils.dart shownArrayValues).
-SHOWN_ARRAY_VALUES = 8
 CONFIRM_DIALOG_TITLE = "Confirm command"
 RPC_CALL_LINE = re.compile(r"^.*\bcalled from\b.*$", re.MULTILINE)
 NO_REQUEST_WAIT_MS = 1_000
+ECU_CALL_WAIT_S = 8.0
+ECU_LOG_POLL_S = 0.05
+# The UI shows this many leading values of an array (desktop/lib/utils/format_utils.dart shownArrayValues).
+SHOWN_ARRAY_VALUES = 8
 # Starts every frame main.dart.js asks for this late, as on a loaded CI runner, so Flutter takes a focused text box
 # over late. Playwright's own waits are not slowed down.
 LATE_FLUTTER_FRAME_MS = 100
@@ -56,18 +61,6 @@ LATE_FLUTTER_FRAMES_JS = f"""
 }})();
 """
 
-# Written out, not read from the manifest, so dropping a confirm from srp_app.json fails this suite.
-CONFIRMED_COMMANDS: frozenset[tuple[str, str, str]] = frozenset(
-    {
-        ("EngineService", "SetMode", "ARM"),
-        ("EngineService", "SetMode", "LAUNCH"),
-        ("MainService", "setMode", SEND_SUFFIX),
-        ("PrimerService", "StartPrime", SEND_SUFFIX),
-        ("RecoveryService", "OpenReefedParachute", SEND_SUFFIX),
-        ("RecoveryService", "UnreefeParachute", SEND_SUFFIX),
-    }
-)
-
 
 @dataclass(frozen=True)
 class ActuationActionCase:
@@ -81,9 +74,15 @@ class ActuationActionCase:
     button_semantic_suffix: str
     sim_arg: str
     confirm: bool
+    in_type: str
     form_body: dict[str, Any] | None = None
     form_texts: tuple[tuple[str, str], ...] = ()
-    expected_result: Any = True
+
+    @property
+    def ecu_arg(self) -> str:
+        if self.form_body is not None:
+            return self.sim_arg
+        return manifest_helpers.ecu_argument(self.in_type, self.sim_arg or None)
 
     @property
     def expected_http_path(self) -> str:
@@ -91,21 +90,11 @@ class ActuationActionCase:
 
     @property
     def expected_request_body(self) -> dict[str, Any]:
-        if self.control == "send":
-            return {}
         if self.form_body is not None:
             return {self.method_slug: self.form_body}
+        if self.control == "send":
+            return {}
         return {self.method_slug: self.sim_arg}
-
-    @property
-    def expected_result_text(self) -> str:
-        return _shown_value(self.expected_result, self.result_fields)
-
-    @property
-    def result_fields(self) -> list[str] | None:
-        method = next(method for method in manifest_helpers.service(self.service_name).methods if method.name == self.method_name)
-        fields = manifest_helpers.manifest().structs.get(method.out_type)
-        return None if fields is None else [name for name, _ in fields]
 
     @property
     def test_id(self) -> str:
@@ -115,12 +104,74 @@ class ActuationActionCase:
     def expected_confirm_body(self) -> str:
         if self.control == "send":
             return f"Send {self.service_name} {self.method_name}?"
-        if self.control == "buttons":
-            return f"Send {self.button_semantic_suffix} ({self.sim_arg}) to {self.service_name} {self.method_name}?"
         if self.form_body is not None:
             shown = _shown_value(list(self.form_body.values()), list(self.form_body))
             return f"Send {{{shown}}} to {self.service_name} {self.method_name}?"
+        if self.control == "buttons":
+            return f"Send {self.button_semantic_suffix} ({self.sim_arg}) to {self.service_name} {self.method_name}?"
         return f"Send {self.sim_arg} to {self.service_name} {self.method_name}?"
+
+
+def _form_texts(struct_name: str) -> tuple[tuple[str, str], ...]:
+    """What is typed into each member: 1, or for an array other than a uint8 byte buffer, 1 for every value."""
+    texts = []
+    for name, field_type in manifest_helpers.manifest().structs[struct_name]:
+        element, length = split_field_type(field_type)
+        typed_once = length is None or element == manifest_helpers.BYTE_ARRAY_ELEMENT
+        sample = manifest_helpers.FORM_MEMBER_SAMPLE
+        texts.append((name, sample if typed_once else ", ".join([sample] * length)))
+    return tuple(texts)
+
+
+def _build_actuation_cases() -> list[ActuationActionCase]:
+    cases: list[ActuationActionCase] = []
+    for service in UI_SERVICES:
+        for method in service.methods:
+            form_body: dict[str, Any] | None = None
+            form_texts: tuple[tuple[str, str], ...] = ()
+            if method.control == "buttons":
+                choices = [(option.label, str(option.value), option.confirm) for option in method.options]
+            elif method.control == "text":
+                choices = [(SEND_SUFFIX, str(manifest_helpers.TEXT_CONTROL_SAMPLE), method.confirm)]
+            elif method.control == "form":
+                form_body, form_log = manifest_helpers.form_sample(method.in_type)
+                form_texts = _form_texts(method.in_type)
+                choices = [(SEND_SUFFIX, form_log, method.confirm)]
+            else:
+                choices = [(SEND_SUFFIX, "", method.confirm)]
+            for suffix, sim_arg, confirm in choices:
+                cases.append(
+                    ActuationActionCase(
+                        service_name=service.name,
+                        service_slug=service.slug,
+                        method_name=method.name,
+                        method_slug=method.slug,
+                        control=method.control,
+                        button_semantic_suffix=suffix,
+                        sim_arg=sim_arg,
+                        confirm=confirm,
+                        in_type=method.in_type,
+                        form_body=form_body,
+                        form_texts=form_texts,
+                    )
+                )
+    return cases
+
+
+ALL_ACTUATION_CASES: list[ActuationActionCase] = _build_actuation_cases()
+SERVICES_WITH_METHODS: list[str] = list(dict.fromkeys(case.service_name for case in ALL_ACTUATION_CASES))
+
+
+# MethodWidget shows Done for a method without a reply value, else the simulator's reply (see manifest_helpers.simulator_reply).
+DONE_LABEL = "Done"
+
+
+def _shown_result(reply_type: str) -> str:
+    reply = manifest_helpers.simulator_reply(reply_type)
+    if reply is None:
+        return DONE_LABEL
+    fields = manifest_helpers.manifest().structs.get(reply_type)
+    return _shown_value(reply, None if fields is None else [name for name, _ in fields])
 
 
 def _shown_value(value: Any, fields: list[str] | None) -> str:
@@ -139,55 +190,6 @@ def _shown_member(value: Any) -> str:
     return f"[{shown}, … ({len(value)} values)]" if len(value) > SHOWN_ARRAY_VALUES else f"[{shown}]"
 
 
-def _form_texts(struct_name: str) -> tuple[tuple[str, str], ...]:
-    """What is typed into each member: 1, or for an array other than a uint8 byte buffer, 1 for every value."""
-    texts = []
-    for name, field_type in manifest_helpers.manifest().structs[struct_name]:
-        element, length = split_field_type(field_type)
-        typed_once = length is None or element == manifest_helpers.BYTE_ARRAY_ELEMENT
-        texts.append((name, TEXT_CONTROL_SAMPLE if typed_once else ", ".join([TEXT_CONTROL_SAMPLE] * length)))
-    return tuple(texts)
-
-
-def _build_actuation_cases() -> list[ActuationActionCase]:
-    cases: list[ActuationActionCase] = []
-    for service in UI_SERVICES:
-        for method in service.methods:
-            form_body: dict[str, Any] | None = None
-            form_texts: tuple[tuple[str, str], ...] = ()
-            if method.control == "buttons":
-                choices = [(option.label, str(option.value)) for option in method.options]
-            elif method.control == "text":
-                choices = [(SEND_SUFFIX, TEXT_CONTROL_SAMPLE)]
-            elif method.control == "form":
-                form_body, form_log = manifest_helpers.form_sample(method.in_type)
-                form_texts = _form_texts(method.in_type)
-                choices = [(SEND_SUFFIX, form_log)]
-            else:
-                choices = [(SEND_SUFFIX, "")]
-            for suffix, sim_arg in choices:
-                cases.append(
-                    ActuationActionCase(
-                        service_name=service.name,
-                        service_slug=service.slug,
-                        method_name=method.name,
-                        method_slug=method.slug,
-                        control=method.control,
-                        button_semantic_suffix=suffix,
-                        sim_arg=sim_arg,
-                        confirm=(service.name, method.name, suffix) in CONFIRMED_COMMANDS,
-                        form_body=form_body,
-                        form_texts=form_texts,
-                        expected_result=manifest_helpers.simulator_reply(method.out_type),
-                    )
-                )
-    return cases
-
-
-ALL_ACTUATION_CASES: list[ActuationActionCase] = _build_actuation_cases()
-SERVICES_WITH_METHODS: list[str] = list(dict.fromkeys(case.service_name for case in ALL_ACTUATION_CASES))
-
-
 def _type_into(page: Page, text_box: Locator, text: str) -> None:
     text_box.scroll_into_view_if_needed(timeout=10_000)
     type_into_text_box(page, text_box, text)
@@ -204,85 +206,99 @@ def _prepare_click(page: Page, case: ActuationActionCase) -> Locator:
     return button
 
 
-def _click_and_verify_actuation(
-    e2e_stack: FullE2EStack,
-    page: Page,
-    case: ActuationActionCase,
-) -> None:
+def _expected_click(case: ActuationActionCase) -> dict[str, Any]:
+    reply_type = manifest_helpers.method(case.service_name, case.method_name).out_type
+    expected: dict[str, Any] = {
+        "confirm dialog": [case.expected_confirm_body] if case.confirm else [],
+        "posts before send": [],
+        "ecu calls before send": [],
+        "status": 200,
+        "request body": case.expected_request_body,
+        "response": typed({"result": manifest_helpers.simulator_reply(reply_type)}),
+        "ecu calls": [f"{case.service_name}.{case.method_name}({case.ecu_arg})"],
+        "result shown": f"{case.service_name} {case.method_name} result: {_shown_result(reply_type)}",
+    }
+    return expected
+
+
+def _click(e2e_stack: FullE2EStack, page: Page, case: ActuationActionCase) -> dict[str, Any]:
+    """Click the control (and SEND in the confirm dialog when one opens); what reached the backend, the ECU and the page."""
     button = _prepare_click(page, case)
     offset = e2e_stack.sim_log_offset()
-
     expected_path = case.expected_http_path
-    if case.confirm:
-        premature_posts: list[Request] = []
+    posts: list[str] = []
 
-        def _record_post(request: Request) -> None:
-            if request.method == "POST":
-                premature_posts.append(request)
+    def _record_post(request: Request) -> None:
+        if request.method == "POST":
+            posts.append(request.url)
 
-        page.on("request", _record_post)
-        try:
+    observed: dict[str, Any] = {}
+    page.on("request", _record_post)
+    try:
+        with page.expect_response(lambda r: r.url.endswith(expected_path) and r.request.method == "POST", timeout=15_000) as response_info:
             button.click()
-            expect(page.get_by_text(CONFIRM_DIALOG_TITLE, exact=True)).to_be_visible(timeout=10_000)
-            expect(page.get_by_text(case.expected_confirm_body, exact=True)).to_be_visible(timeout=10_000)
-            assert [req.url for req in premature_posts] == [], (
-                f"{case.test_id}: confirmed command sent premature POST(s) before SEND: {[req.url for req in premature_posts]}"
-            )
-            e2e_stack.assert_no_sim_rpcs(start_offset=offset)
-        finally:
-            page.remove_listener("request", _record_post)
-
-        with page.expect_response(
-            lambda r: r.url.endswith(expected_path) and r.request.method == "POST",
-            timeout=15_000,
-        ) as resp_info:
-            confirm_dialog_button(page, CONFIRM_SEND_LABEL).click()
-    else:
-        with page.expect_response(
-            lambda r: r.url.endswith(expected_path) and r.request.method == "POST",
-            timeout=15_000,
-        ) as resp_info:
-            button.click()
-        expect(page.get_by_text(CONFIRM_DIALOG_TITLE, exact=True)).to_have_count(0)
-
-    resp = resp_info.value
-    assert resp.status == 200, f"{case.test_id}: expected HTTP 200 for POST {expected_path}, got {resp.status}"
-    assert resp.request.post_data_json == case.expected_request_body, (
-        f"{case.test_id}: expected POST JSON {case.expected_request_body!r}, got {resp.request.post_data_json!r}"
+            dialog_title = page.get_by_text(CONFIRM_DIALOG_TITLE, exact=True)
+            if case.confirm:
+                dialog_title.wait_for(timeout=10_000)
+                observed["confirm dialog"] = [body for body in [case.expected_confirm_body] if page.get_by_text(body, exact=True).count()]
+                observed["posts before send"] = list(posts)
+                observed["ecu calls before send"] = manifest_helpers.ecu_calls(e2e_stack.read_sim_logs(start_offset=offset))
+                confirm_dialog_button(page, CONFIRM_SEND_LABEL).click()
+            else:
+                observed["confirm dialog"] = [CONFIRM_DIALOG_TITLE] * dialog_title.count()
+                observed["posts before send"] = []
+                observed["ecu calls before send"] = []
+    finally:
+        page.remove_listener("request", _record_post)
+    response = response_info.value
+    wanted_call = f"{case.service_name}.{case.method_name}({case.ecu_arg})"
+    observed["status"] = response.status
+    observed["request body"] = response.request.post_data_json
+    observed["response"] = typed(response.json())
+    observed["ecu calls"] = _ecu_calls_once_logged(e2e_stack, offset, wanted_call)
+    reply_type = manifest_helpers.method(case.service_name, case.method_name).out_type
+    wanted_result = f"{case.service_name} {case.method_name} result: {_shown_result(reply_type)}"
+    result_label = service_card(page, case.service_name).get_by_text(
+        re.compile(rf"^{re.escape(case.service_name)} {re.escape(case.method_name)} result: ")
     )
-    assert resp.json() == {"result": case.expected_result}, (
-        f"{case.test_id}: expected JSON response {{'result': {case.expected_result!r}}}, got {resp.json()!r}"
-    )
+    observed["result shown"] = observed_text(result_label, lambda text: text == wanted_result, timeout=15_000)
+    return observed
 
-    e2e_stack.assert_exact_sim_rpc(
-        sim_service=case.service_name,
-        sim_method=case.method_name,
-        sim_arg=case.sim_arg,
-        start_offset=offset,
-        timeout=8.0,
-    )
 
-    expect_method_result(page, case.service_name, case.method_name, case.expected_result_text, timeout=15_000)
+def _ecu_calls_once_logged(e2e_stack: FullE2EStack, offset: int, wanted_call: str) -> list[str]:
+    deadline = time.monotonic() + ECU_CALL_WAIT_S
+    while True:
+        calls = manifest_helpers.ecu_calls(e2e_stack.read_sim_logs(start_offset=offset))
+        if wanted_call in calls or time.monotonic() > deadline:
+            return calls
+        time.sleep(ECU_LOG_POLL_S)
 
 
 @pytest.mark.parametrize("service_name", SERVICES_WITH_METHODS)
-def test_every_control_of_a_service_reaches_the_ecu_e2e(
+def test_should_send_exactly_the_clicked_command_and_show_its_reply_when_every_control_of_a_service_is_clicked_e2e(
     e2e_stack: FullE2EStack,
     page: Page,
     service_name: str,
 ) -> None:
-    """Click every button the manifest gives this service (confirming where required); verify HTTP + simulator + UI."""
+    # given
+    cases = [case for case in ALL_ACTUATION_CASES if case.service_name == service_name]
     login_as_admin(page, e2e_stack.base_url)
-    for case in ALL_ACTUATION_CASES:
-        if case.service_name == service_name:
-            _click_and_verify_actuation(e2e_stack, page, case)
+    expected = {case.test_id: _expected_click(case) for case in cases}
+
+    # when
+    observed = {case.test_id: _click(e2e_stack, page, case) for case in cases}
+
+    # then
+    assert observed == expected
 
 
 @pytest.mark.parametrize(
     "service_name, method_name, suffix, expected_message",
     [
         pytest.param("EngineService", "SetMode", "ARM", "Send ARM (2) to EngineService SetMode?", id="buttons"),
-        pytest.param("MainService", "setMode", SEND_SUFFIX, f"Send {TEXT_CONTROL_SAMPLE} to MainService setMode?", id="text"),
+        pytest.param(
+            "MainService", "setMode", SEND_SUFFIX, f"Send {manifest_helpers.TEXT_CONTROL_SAMPLE} to MainService setMode?", id="text"
+        ),
         pytest.param("PrimerService", "StartPrime", SEND_SUFFIX, "Send PrimerService StartPrime?", id="send"),
     ],
 )
@@ -331,7 +347,9 @@ def test_should_name_the_typed_text_in_the_confirm_dialog_when_flutter_takes_ove
     page: Page,
 ) -> None:
     # given
-    case = next(case for case in ALL_ACTUATION_CASES if case.control == "text" and case.confirm)
+    case = manifest_helpers.required(
+        [case for case in ALL_ACTUATION_CASES if case.control == "text" and case.confirm], "text command with confirm"
+    )[0]
     page.add_init_script(LATE_FLUTTER_FRAMES_JS)
     login_as_admin(page, e2e_stack.base_url)
     dialog_messages = page.get_by_text(re.compile(rf"^Send .* {case.service_name} {case.method_name}\?$"))
@@ -345,14 +363,3 @@ def test_should_name_the_typed_text_in_the_confirm_dialog_when_flutter_takes_ove
 
     # then
     assert shown == expected
-
-
-def test_should_find_every_confirmed_command_when_building_the_cases() -> None:
-    # given
-    expected = CONFIRMED_COMMANDS
-
-    # when
-    confirmed = {(case.service_name, case.method_name, case.button_semantic_suffix) for case in ALL_ACTUATION_CASES if case.confirm}
-
-    # then
-    assert confirmed == expected

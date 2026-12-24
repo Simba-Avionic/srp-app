@@ -11,7 +11,7 @@ timeout = 60
 xfail_strict = true
 addopts = "-ra --strict-markers"
 markers = [
-    "unit: fast, isolated unit and wire-contract tests (no live sockets or simulators)",
+    "unit: fast, isolated unit tests (no live sockets or simulators)",
     "integration: full-stack backend integration tests against real srp-simulations over SOME/IP",
     "someip: tests exercising live SOME/IP Service Discovery, events, and RPC calls",
     "safety: rocket-operations safety, interlock, timeout, auth, and failure-mode tests",
@@ -19,7 +19,6 @@ markers = [
     "nginx: Nginx reverse-proxy template, routing, WebSocket, and docker-entrypoint tests",
     "e2e_web: full-stack Playwright Chromium end-to-end tests against Flutter Web + API + simulator",
     "slow: long-running tests (stress, reconnection, or browser startup)",
-    "contract: golden wire-contract recordings of REST, Socket.IO, CSV save and offline-ECU behaviour",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning:someipy.*",
