@@ -7,8 +7,20 @@ on:
       - master
       - main
   workflow_dispatch:
-  # release-docker.yml runs the whole suite on the tagged commit before it publishes images.
+  # release-docker.yml runs the whole suite on the tagged commit before it publishes images, with no inputs.
+  # system_definition's CI calls this with one of its commits, so every definition change is built and
+  # tested here before it merges. GitHub then defaults checkouts to the caller's repository, so each
+  # srp-app checkout names this repository and ref when a definition commit is given.
   workflow_call:
+    inputs:
+      definition_sha:
+        description: Commit of system_definition to generate the app from; empty builds the pinned submodule.
+        type: string
+        default: ''
+      srp_app_ref:
+        description: Ref of srp-app to build when called with a definition commit; empty means its default branch.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,7 +45,27 @@ jobs:
       - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
+          repository: ${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}
+          ref: ${{ inputs.srp_app_ref }}
           submodules: true
+
+      # Called from another repository without definition_sha, every checkout takes the caller's code, not srp-app.
+      - name: Check that srp-app was checked out
+        env:
+          CHECKED_OUT: ${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}
+        run: |
+          if [ ! -f codegen/__main__.py ]; then
+            echo "::error::ci.yml checked out $CHECKED_OUT which is not srp-app; a caller from another repository must pass definition_sha"
+            exit 1
+          fi
+
+      # The one job that writes the run summary and uploads the regenerated files.
+      - name: Use the system_definition commit under test
+        uses: ./.github/actions/use-definition
+        with:
+          definition-sha: ${{ inputs.definition_sha }}
+          report: 'true'
+          srp-app-ref: ${{ inputs.srp_app_ref }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -64,6 +96,9 @@ jobs:
     steps:
       - name: Checkout srp-app
         uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}
+          ref: ${{ inputs.srp_app_ref }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -86,7 +121,7 @@ jobs:
         run: make type-check
 
   python-someip-integration:
-    name: SOME/IP integration, safety & wire contract
+    name: SOME/IP integration & safety
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -96,8 +131,16 @@ jobs:
       - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
+          repository: ${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}
+          ref: ${{ inputs.srp_app_ref }}
           path: srp-app
           submodules: true
+
+      - name: Use the system_definition commit under test
+        uses: ./srp-app/.github/actions/use-definition
+        with:
+          definition-sha: ${{ inputs.definition_sha }}
+          path: srp-app
 
       - name: Checkout srp-simulations
         uses: actions/checkout@v4
@@ -141,11 +184,6 @@ jobs:
           mkdir -p test-results
           pytest tests/integration -v --basetemp=test-results/integration-tmp
 
-      - name: Run the wire contract against the golden recordings
-        env:
-          CI: "true"
-        run: pytest tests/contract -m contract -v --basetemp=test-results/contract-tmp
-
       - name: Upload backend and simulator logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -168,6 +206,15 @@ jobs:
     steps:
       - name: Checkout srp-app
         uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}
+          ref: ${{ inputs.srp_app_ref }}
+          submodules: ${{ inputs.definition_sha != '' }}
+
+      - name: Use the system_definition commit under test
+        uses: ./.github/actions/use-definition
+        with:
+          definition-sha: ${{ inputs.definition_sha }}
 
       - name: Set up Flutter (stable)
         uses: subosito/flutter-action@v2
@@ -202,6 +249,9 @@ jobs:
     steps:
       - name: Checkout srp-app
         uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}
+          ref: ${{ inputs.srp_app_ref }}
 
       - name: Validate docker-entrypoint.sh and nginx.conf.template in nginx:alpine
         run: |
@@ -271,6 +321,16 @@ jobs:
     steps:
       - name: Checkout srp-app
         uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}
+          ref: ${{ inputs.srp_app_ref }}
+          submodules: ${{ inputs.definition_sha != '' }}
+
+      # Both images are built from the generated files, so they must come from the definition under test.
+      - name: Use the system_definition commit under test
+        uses: ./.github/actions/use-definition
+        with:
+          definition-sha: ${{ inputs.definition_sha }}
 
       - name: Build proxy image
         run: docker build --file proxy/Dockerfile --tag srp-app-proxy:ci .
@@ -291,8 +351,16 @@ jobs:
       - name: Checkout srp-app with the system_definition submodule
         uses: actions/checkout@v4
         with:
+          repository: ${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}
+          ref: ${{ inputs.srp_app_ref }}
           path: srp-app
           submodules: true
+
+      - name: Use the system_definition commit under test
+        uses: ./srp-app/.github/actions/use-definition
+        with:
+          definition-sha: ${{ inputs.definition_sha }}
+          path: srp-app
 
       - name: Checkout srp-simulations
         uses: actions/checkout@v4

@@ -1,0 +1,85 @@
+name: Use a system_definition commit
+description: |-
+  Moves the system_definition submodule to the given commit and regenerates the app from it, so the steps after it build and test that definition. Does nothing when no commit is given.
+  Codegen uses only the Python standard library, so it runs on the runner's python3 before any setup.
+inputs:
+  definition-sha:
+    description: Commit of system_definition to build from; empty keeps the pinned submodule.
+    required: false
+    default: ''
+  path:
+    description: Where srp-app is checked out, relative to the workspace.
+    required: false
+    default: .
+  report:
+    description: Set to 'true' in exactly one job of a run to write the run summary and upload the generated files.
+    required: false
+    default: 'false'
+  srp-app-ref:
+    description: The srp-app ref being built, for the summary; empty means srp-app's default branch.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Move system_definition to the commit and regenerate
+      id: generate
+      if: inputs.definition-sha != ''
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      env:
+        DEFINITION_SHA: ${{ inputs.definition-sha }}
+        REPORT: ${{ inputs.report }}
+        SRP_APP_REF: ${{ inputs.srp-app-ref }}
+      run: |
+        git -C system_definition fetch --quiet origin -- "$DEFINITION_SHA"
+        git -C system_definition checkout --quiet --detach FETCH_HEAD
+        definition=$(git -C system_definition rev-parse HEAD)
+        echo "short=$(git -C system_definition rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+        # Written before generating, so a red run still names both commits: an srp-app change can
+        # turn a definition PR red as well as the definition itself.
+        if [ "$REPORT" = true ]; then
+          ref=${SRP_APP_REF:-the default branch}
+          {
+            echo "### srp-app built from system_definition \`$definition\`"
+            echo
+            echo "- srp-app commit tested: \`$(git rev-parse HEAD)\` ($ref)"
+            echo "- system_definition commit: \`$definition\`"
+            echo
+            echo "Unless system_definition's deliver workflow has its SRP_APP_TOKEN secret, nothing commits this into srp-app. To do it by hand:"
+            echo
+            echo "- In srp-app, Actions → Regenerate from system_definition → Run workflow (use workflow from \`$ref\`) with definition_ref \`$definition\`. It pushes \`bot/system-definition-<sha>\` and links to open the PR."
+            echo "- Or in an srp-app clone of that branch:"
+            echo
+            echo '```bash'
+            echo "git -C system_definition fetch origin $definition"
+            echo "git -C system_definition checkout --detach $definition"
+            echo "make generate"
+            echo "git add system_definition generated desktop/lib/generated"
+            echo "git commit -m \"chore: regenerate from system_definition ${definition:0:7}\""
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        if ! make generate; then
+          echo "::error::srp-app does not generate from system_definition $DEFINITION_SHA; the codegen error is in the log above"
+          exit 1
+        fi
+
+    - name: Upload the regenerated files
+      if: inputs.definition-sha != '' && inputs.report == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: srp-app-generated-${{ steps.generate.outputs.short }}
+        if-no-files-found: error
+        path: |
+          ${{ inputs.path }}/generated/
+          ${{ inputs.path }}/desktop/lib/generated/
+
+    - name: Name the artifact in the summary
+      if: inputs.definition-sha != '' && inputs.report == 'true'
+      shell: bash
+      env:
+        ARTIFACT: srp-app-generated-${{ steps.generate.outputs.short }}
+      run: |
+        echo >> "$GITHUB_STEP_SUMMARY"
+        echo "The regenerated \`generated/\` and \`desktop/lib/generated/\` are in this run's artifact \`$ARTIFACT\`." >> "$GITHUB_STEP_SUMMARY"

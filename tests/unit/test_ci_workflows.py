@@ -24,6 +24,19 @@ SRP_SIMULATIONS_REPOSITORY = "Simba-Avionic/srp-simulations"
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 NGINX_IMAGE = re.compile(r"\bnginx:[\w.-]+")
 ENV_EXPRESSION = re.compile(r"\$\{\{\s*env\.(\w+)\s*\}\}")
+UNIT_JOB = "python-unit"
+# use-definition moves the submodule, so a job that uses it must check it out, always or when a commit is given.
+SUBMODULE_CHECKOUTS = {"true", "${{ inputs.definition_sha != '' }}"}
+# A file only srp-app has; the caller's repository checked out by mistake lacks it, on forks too.
+SRP_APP_MARKER = "codegen/__main__.py"
+DEFINITION_INPUT = "definition_sha"
+CHECKOUT_ACTION = "actions/checkout@"
+USE_DEFINITION_ACTION = ".github/actions/use-definition"
+# Called from system_definition, a checkout without these would take system_definition's code.
+SRP_APP_CHECKOUT = "${{ inputs.definition_sha != '' && 'Simba-Avionic/srp-app' || github.repository }}"
+SRP_APP_REF = "${{ inputs.srp_app_ref }}"
+# Every job that builds or tests the generated files; lint and nginx-validate do not read them.
+DEFINITION_JOBS = {"python-unit", "python-someip-integration", "flutter-test-and-build", "docker-build", "web-e2e-playwright"}
 
 
 def load_workflow(name: str) -> dict[str, Any]:
@@ -130,3 +143,70 @@ def test_should_validate_nginx_in_the_base_image_the_desktop_image_ships_when_ci
 
     # then
     assert validated_images == expected
+
+
+def test_should_build_srp_app_from_the_definition_under_test_in_every_job_that_uses_generated_files_when_called_with_a_commit():
+    # given
+    jobs = load_workflow(CI_WORKFLOW)["jobs"]
+    expected = {
+        "checkouts of another repository": [],
+        "jobs using the definition": sorted(DEFINITION_JOBS),
+        "definition inputs": ["${{ inputs.definition_sha }}"],
+        "checkouts without the submodule": [],
+        "jobs reporting": [UNIT_JOB],
+    }
+
+    # when
+    checkouts = [
+        step["with"]
+        for job in jobs.values()
+        for step in job.get("steps", [])
+        if step.get("uses", "").startswith(CHECKOUT_ACTION) and step.get("with", {}).get("repository") != SRP_SIMULATIONS_REPOSITORY
+    ]
+    definition_steps = {
+        job_id: step
+        for job_id, job in jobs.items()
+        for step in job.get("steps", [])
+        if step.get("uses", "").endswith(USE_DEFINITION_ACTION)
+    }
+    observed = {
+        "checkouts of another repository": [
+            checkout for checkout in checkouts if (checkout.get("repository"), checkout.get("ref")) != (SRP_APP_CHECKOUT, SRP_APP_REF)
+        ],
+        "jobs using the definition": sorted(definition_steps),
+        "definition inputs": sorted({step["with"]["definition-sha"] for step in definition_steps.values()}),
+        "checkouts without the submodule": sorted(
+            job_id
+            for job_id in DEFINITION_JOBS
+            for step in jobs[job_id].get("steps", [])
+            if step.get("uses", "").startswith(CHECKOUT_ACTION)
+            and step.get("with", {}).get("repository") != SRP_SIMULATIONS_REPOSITORY
+            and step["with"].get("submodules") not in SUBMODULE_CHECKOUTS
+        ),
+        "jobs reporting": sorted(job_id for job_id, step in definition_steps.items() if step["with"].get("report") == "true"),
+    }
+
+    # then
+    assert observed == expected
+
+
+def test_should_fail_right_after_the_checkout_when_the_checked_out_repository_is_not_srp_app():
+    # given
+    workflow = load_workflow(CI_WORKFLOW)
+    expected = ("", [True, False, True, True])
+
+    # when
+    steps = workflow["jobs"][UNIT_JOB]["steps"]
+    check = steps[1]
+    observed = (
+        workflow["on"]["workflow_call"]["inputs"][DEFINITION_INPUT].get("default"),
+        [
+            steps[0].get("uses", "").startswith(CHECKOUT_ACTION),
+            "if" in check,
+            SRP_APP_MARKER in check.get("run", ""),
+            "::error::" in check.get("run", "") and "exit 1" in check.get("run", ""),
+        ],
+    )
+
+    # then
+    assert observed == expected
