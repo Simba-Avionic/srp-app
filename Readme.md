@@ -1,175 +1,146 @@
-**Introduction**  
-Application based on SimBa software fork of this library [https://chrizog.github.io/someipy/](https://chrizog.github.io/someipy/) .   
-Allowing you to communicate with your ECUs via SOME/IP protocol. The application is designed to steer the engine and communicate with the computers of SimLE’s Orzeł 7 rocket. It is going to be used in the rocket’s static tests.
+# srp-app
 
-**Requirements:**
+Ground-station app for the computers of SimLE's Orzeł 7 rocket. It shows live readings from the ECUs, sends them commands (engine, valves, recovery, refuelling and so on) and records telemetry to CSV. It talks to the ECUs over SOME/IP, using a fork of [someipy](https://chrizog.github.io/someipy/).
 
-- Ubuntu  
-- Python 3.12  
-- Android Studio Dart and Flutter to make changes to the interface  
-- Adjusting local network as said in someipy library, remember to do accordingly with the desired state
+**The app is generated from the system definition.** There is no code per service: when the definition gets a new service, command or event, the app gets it too.
 
-*sudo ip addr add 224.224.224.245 dev lo autojoin*
+## How it works
 
-- If you want to run two application on the local machine: add another addresses to localhost interface  
-  sudo ip addr add 127.0.0.2/24 dev lo
+```
+ECUs  ──SOME/IP (UDP)──  proxy  ──  server  ──REST + Socket.IO──  user interface
+                        proxy/      api/                          desktop/
+```
 
+| Part | Folder | What it does |
+| --- | --- | --- |
+| Proxy | `proxy/` | Finds the ECUs with SOME/IP service discovery, calls their methods, receives their events and keeps the last value of each |
+| Server | `api/` | FastAPI app on port 5000, in the same process as the proxy. Commands come in over REST, events go out over Socket.IO, and it records the CSV |
+| User interface | `desktop/` | Flutter app, used in a browser or as a Linux desktop app. Anyone can watch; sending commands needs the admin password |
 
+All three read what exists from two generated files, and generic code does the rest:
 
+```
+system_definition/   the SOME/IP contract (git submodule)     ─┐                   ┌─ generated/system.json                    proxy, server
+                                                               ├─ make generate ───┤
+srp_app.json         labels, units, scaling, confirmations    ─┘                   └─ desktop/lib/generated/system.g.dart      user interface
+```
 
-**General Information**  
-Application is based on 3 layers each one is responsible for a different part of the communication allowing for robust data transmission.
+Never edit the generated files by hand. The Dart one is compiled into the user interface, so rebuild that after a change.
 
-### **1\. Proxy (Communicates with ECUs via SOME/IP):**
-
-* **Role**: The Proxy interacts with the ECUs (Electronic Control Units) using the SOME/IP protocol. It sends requests and receives responses from ECUs over a network.  
-    
-* **Technology**: It communicates using **SOME/IP** (Scalable service-Oriented Middleware over IP) which is designed for automotive systems to allow distributed communication.  
-    
-* **Responsibilities**:  
-  * Handles the SOME/IP protocol specifics.  
-  * Interfaces with ECUs, making requests and handling responses.
-
-  ### **2\. Server (Bridge between Proxy and User Interface):**
-
-* **Role**: The Server acts as an intermediary between the Proxy and the User Interface (UI), providing an abstraction layer for easier communication. It ensures that the UI can interact with the Proxy without needing to understand the details of the underlying SOME/IP protocol.  
-    
-* **Technology**: The Server exposes a set of REST APIs for communication and utilizes **Socket.IO** for event-driven communication.  
-    
-  * **REST API**: The Server exposes **RESTful APIs** to handle synchronous communication with the UI. These are used for calling SOME/IP methods  
-      
-  * **Socket.IO**: The Server uses **Socket.IO** for asynchronous event-driven communication. This is used for handling SOME/IP events.  
-      
-* **Responsibilities**:  
-  * Manages requests from the UI and forwards them to the Proxy using SOME/IP for method calls (via REST).  
-  * Manages events from the Proxy (via SOME/IP) and communicates them to the UI using Socket.IO.
-
-### **3\. User Interface (UI):**
-
-Created with Flutter and Dart.
-
-* The UI communicates with the Server using REST APIs for method calls and Socket.IO for real-time event communication.  
-* It receives responses or events from the Server and presents them to the user.
-
-### Change the system
-
-The application is generated from two inputs: `system_definition/` (the SOME/IP contract, a git submodule) and `srp_app.json` (what the contract cannot say). Nothing per service is written by hand. See [docs/codegen.md](docs/codegen.md) for the full design.
-
-Clone with the submodule:
+## Get the code
 
 ```bash
 git clone --recurse-submodules https://github.com/Simba-Avionic/srp-app.git
-# or, in an existing clone:
-git submodule sync && git submodule update --init
 ```
 
-To add or change a service, method or event:
+In an existing clone, run `git submodule sync && git submodule update --init`.
 
-1. Edit the definition in `system_definition` (or bump the submodule to a newer commit: `git -C system_definition pull origin master`), and edit `srp_app.json` if the app needs extra information.
-2. Run `make generate`. It rewrites `generated/system.json` and `desktop/lib/generated/system.g.dart`.
-3. Run `make check` (generated files, lint, types, unit tests), then commit the submodule bump, `srp_app.json` and the generated files together.
-
-CI runs `make generate-check` and fails if the committed output does not match the inputs. A definition change is checked and brought into srp-app like this:
-
-- **Every system_definition PR is checked against the whole app, with no credential.** system_definition's `verify-srp-app.yaml` calls this repository's CI (`.github/workflows/ci.yml`) with the PR's merge result (the PR merged into system_definition's master). CI generates the app from that commit and runs every job (unit, integration, Flutter, browser end-to-end), and the result shows as a check on the system_definition PR. If the app does not generate, the check fails with the codegen error in its log. It tests srp-app's `feat/generate-from-system-definition` branch (PR 18) until that merges, and `master` after. The run summary names the srp-app commit and the system_definition commit it tested, because an srp-app change can turn a definition PR red too, and the run keeps the regenerated files as the artifact `srp-app-generated-<sha>`. The check does nothing until a system_definition maintainer merges `verify-srp-app.yaml` there; only a PR that adds it runs it before then.
-- **What stays manual without a credential: committing the regenerated app into srp-app and opening the srp-app PR.** In srp-app, Actions → Regenerate from system_definition → Run workflow, with `definition_ref` set to the system_definition commit (the check's run summary gives it), `master`, or for example `pull/31/head` to try a PR before it merges. It branches from the default branch, pushes `bot/system-definition-<sha>`, starts CI on it and links in its run summary to open the PR. The same summary also lists the `git` and `make generate` commands to do it by hand.
-- **An srp-app PR that bumps `system_definition` or changes `srp_app.json` gets the regenerated app committed into it.** The regenerate workflow runs `make generate`, commits the result to the PR branch and starts CI on it. If you did not run `make generate` yourself, the first CI run on your commit fails with stale generated files; the bot's commit supersedes it. PRs from forks are not regenerated; run `make generate` yourself.
-- **Optional: an srp-app PR for every system_definition PR.** That needs one credential, a fine-grained token of a machine account with the Write role on srp-app (or a GitHub App), with Contents and Pull requests read and write on srp-app, stored as the secret `SRP_APP_TOKEN` in system_definition, because system_definition's own token cannot push to or open PRs here. system_definition's `deliver-srp-app.yaml` is ready for it and does nothing but print a notice until the secret exists. Setup and expiry are in `docs/codegen.md` (CI).
-
-When you review, read the diff of `generated/system.json`, which is the interface change. The CI run that the regenerate workflow starts tests the srp-app branch tip, not the merge result, and no check is required before merging, so look at the CI result yourself before you merge. See `docs/codegen.md` (CI).
-
----
-
-**Adjusting server**
-
-- Create virtual environment in srp-app directory, activate it and install requirements.txt
-
-### Konfiguracja sieci i proxy
-
-Proxy komunikuje się z ECU wyłącznie przez **UDP** (multicast Service Discovery + unicast metody/eventy). Konfiguracja steruje tym, na jakim interfejsie i adresach nasłuchuje proces Pythona.
-
-#### Uruchomienie lokalne (bez Dockera)
-
-Edytuj `proxy/app/config.json`:
-
-| Parametr | Przykład | Co robi | Dlaczego to ustawić |
-|----------|----------|---------|---------------------|
-| `MULTICAST_GROUP` | `224.224.224.245` | Adres multicast SOME/IP SD | Musi być zgodny z siecią ECU i biblioteką someipy |
-| `INTERFACE_IP` | `192.168.10.49` | IP interfejsu, na którym proxy binduje porty UDP klientów (`client_port_base` z `srp_app.json` plus indeks usługi; dziś 10319–10335 dla 17 usług) | **Najważniejszy parametr** — ustaw IP maszyny (np. RPi) w sieci, w której siedzą ECU |
-| `SD_PORT` | `30490` | Port Service Discovery | Standardowy port SOME/IP SD |
-| `CORS_ALLOWED_ORIGINS` | `["http://localhost", "http://127.0.0.1"]` | Originy stron w przeglądarce, które mogą wysyłać komendy i żądania `/save/*` (zmienna środowiskowa: lista po przecinku, spacje są pomijane) | Backend odrzuca (403, nic nie wysyła ani nie kasuje) żądanie inne niż GET/HEAD/OPTIONS, którego nagłówek `Origin` nie jest na tej liście, chyba że wskazuje ten sam adres IP (lub `localhost`) i port co nagłówek `Host`. UI z nginx (Docker) otwarte jako `http://<IP-hosta>:8080` działa bez wpisu, bo nginx przekazuje `Host` z portem. Otwarte pod nazwą hosta (np. `http://rpi.local:8080`) wymaga wpisu `http://rpi.local:8080`, bo nazwa hosta nie chroni przed DNS rebinding. Żądania bez `Origin` (curl, aplikacja natywna) nie są sprawdzane. `make run-web`: `http://localhost` → `http://localhost:5000` |
-
-**Przed startem** na hoście (wymagane przez someipy):
+## Run with Docker
 
 ```bash
-sudo ip addr add 224.224.224.245 dev lo autojoin
-```
-
-Dla testów dwóch instancji na jednej maszynie:
-
-```bash
-sudo ip addr add 127.0.0.2/24 dev lo
-```
-
-#### Uruchomienie przez Docker
-
-Obrazy są wpisane na sztywno w `docker-compose.yml` (`ghcr.io/simba-avionic/srp-app-*:latest`). W `.env` ustaw tylko to, co zależy od maszyny:
-
-```bash
-cp .env.example .env
+cp .env.example .env      # first time only, then edit it
 docker compose up --build -d
 ```
 
-Pobranie gotowych obrazów z GHCR (bez lokalnego buildu):
+To use the published images instead of building them, run `docker compose pull && docker compose up -d`.
+
+The user interface is at `http://<host IP>:8080` and the API at `http://<host IP>:5000`. The browser needs no internet access.
+
+| Setting in `.env` | Meaning |
+| --- | --- |
+| `INTERFACE_IP` | **The important one:** the IP address of this machine (for example the Raspberry Pi) in the ECUs' network |
+| `MULTICAST_GROUP` | SOME/IP service discovery multicast address; must match the ECUs |
+| `SD_PORT` | SOME/IP service discovery port |
+| `DESKTOP_PORT` | Port of the user interface |
+| `ADMIN_PASSWORD` | Password for admin mode; read when the container starts, so changing it needs no rebuild |
+| `CORS_ALLOWED_ORIGINS` | Only needed when the user interface is opened by host name instead of IP address, for example `http://rpi.local:8080` |
+| `LOG_LEVEL` | Log level of the proxy and server |
+| `CSV_DATA_DIR`, `LOGS_DIR` | Folders on the host for recordings and logs |
+
+The proxy container uses `network_mode: host`, because SOME/IP needs UDP multicast on the physical network interface.
+
+## Run without Docker
+
+You need Ubuntu, Python 3.12 and, to build the user interface, Flutter (the version CI uses is `FLUTTER_VERSION` in `.github/workflows/ci.yml`).
 
 ```bash
-docker compose pull && docker compose up -d
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+sudo ip addr add 224.224.224.245 dev lo autojoin   # needed by someipy, again after each reboot
 ```
 
-| Parametr w `.env` | Opis |
-|-------------------|------|
-| `INTERFACE_IP` | IP RPi w LAN ECU (proxy w `network_mode: host`) |
-| `MULTICAST_GROUP` | Adres multicast SOME/IP SD |
-| `SD_PORT` | Port Service Discovery |
-| `DESKTOP_PORT` | Port nginx z UI |
-| `ADMIN_PASSWORD` | Hasło trybu administratora |
-| `CORS_ALLOWED_ORIGINS` | Opcjonalnie: originy UI otwieranego pod nazwą hosta, np. `http://rpi.local:8080` (patrz tabela konfiguracji wyżej); puste = wartość z `config.json` |
+Set `INTERFACE_IP` in `proxy/app/config.json` to this machine's address in the ECUs' network. The same file holds `MULTICAST_GROUP`, `SD_PORT` and `CORS_ALLOWED_ORIGINS`; environment variables with those names override it. Then start one of these:
 
-**Dlaczego proxy ma `network_mode: host`?**  
-SOME/IP wymaga UDP multicast na fizycznym interfejsie. Kontener desktop proxuje API do `host.docker.internal:5000`.
+| Command | Starts | Build first, in `desktop/` |
+| --- | --- | --- |
+| `make run-proxy` | Proxy and server only | |
+| `make run-all` | Proxy, server and the web interface in the system's nginx, at `http://localhost`. **It replaces everything in `/var/www/html`** | `flutter build web --release --no-web-resources-cdn` |
+| `make run-all-desktop` | Proxy, server and the Linux desktop app | `flutter build linux --release` |
 
-- Verify server and desktop app are communicating via the same address (lokalnie: `localhost:5000`; Docker: UI na porcie 8080, API proxowane przez nginx)
+These builds look for the server at `http://localhost:5000`. For another address, add `--dart-define=BASE_URL=http://<address>:5000` to the build command.
 
-**Running application**
+The proxy opens one UDP port per service on `INTERFACE_IP`, starting at 10319.
 
-#### Lokalnie (Makefile)
+### Who may send commands
+
+The server refuses (403) a command from a web page whose origin it doesn't know. A page passes if it was opened at the server's own IP address (or `localhost`) and port, or if its origin is listed in `CORS_ALLOWED_ORIGINS`. A host name always has to be listed. Requests without an `Origin` header, such as from curl or the desktop app, aren't checked.
+
+The admin password only protects the user interface. **The server itself doesn't ask for a login, so anyone who can reach it can send commands. Keep it on an isolated network.** The known gaps are listed in [docs/TESTING.md](docs/TESTING.md#4-known-gaps-xfail-tracker).
+
+## Change a service, command or event
+
+1. Change the definition in the [system_definition](https://github.com/Simba-Avionic/system_definition) repository, then move the submodule to it: `git -C system_definition pull origin master`.
+2. If needed, edit `srp_app.json`. It holds what the definition can't say: button labels and their values, confirmations, units, scaling and smoothing. Without an entry, a command gets a plain SEND button, text box or form.
+3. Run `make generate`, then `make check`.
+4. Commit the submodule, `srp_app.json` and the generated files together.
+
+For example, this gives a command two labelled buttons and makes another ask before sending:
+
+```json
+"FuelService": {
+  "methods": {
+    "Abort": {
+      "control": "buttons",
+      "options": [
+        {"label": "ABORT OXIDIZER", "value": 0},
+        {"label": "ABORT PFS", "value": 1}
+      ]
+    },
+    "StartRefueling": {"control": "form", "confirm": true}
+  }
+}
+```
+
+**The values in `srp_app.json` are copied by hand.** Nothing notices if an ECU later gives a number a different meaning, so check them against the ECU's code.
+
+### What GitHub does for you
+
+- **A pull request in system_definition is tested against the whole app**, using that repository's `verify-srp-app.yaml` workflow (it starts working once that file is on system_definition's master). The app is generated from the changed definition and goes through all of this repository's CI.
+- **A pull request here that moves `system_definition` or changes `srp_app.json`** gets the regenerated files committed to it, unless it comes from a fork.
+- **To get the app for a definition without doing it by hand**, run Actions → Regenerate from system_definition. It pushes a branch and gives a link to open the pull request.
+- **An srp-app pull request can also be opened for every system_definition pull request.** That needs an access token, stored as the secret `SRP_APP_TOKEN` in system_definition.
+
+Nothing is merged automatically, and no check is required before merging, so look at the CI result and at the diff of `generated/system.json` yourself. All the rules and the token setup are in [docs/codegen.md](docs/codegen.md).
+
+## Recordings
+
+A recording is written to `data.csv` as it runs, in `desktop/data/csv/` (or `$SRP_CSV_DATA_DIR`; with Docker, `CSV_DATA_DIR` from `.env`). A new recording is added to the end of the file. If the columns have changed because the system changed, the old file is set aside and a new one is started.
+
+## Test
 
 ```bash
-# Backend + web przez nginx systemowy
-make run-all
-
-# Backend + natywna aplikacja Linux
-make run-all-desktop
-
-# Tylko backend (API na :5000)
-make run-proxy
+.venv/bin/pip install -r requirements-dev.txt
+make check       # generated files, lint, types and unit tests
+make test-all    # unit, Flutter, SOME/IP integration and browser tests
 ```
 
-#### Docker
+The integration and browser tests need some one-time setup, described in [docs/TESTING.md](docs/TESTING.md).
 
-```bash
-cp .env.example .env   # pierwszy raz
-docker compose up --build -d
-```
+## Release
 
-- **UI:** `http://<IP-hosta>:8080`
-- **API bezpośrednio:** `http://<IP-hosta>:5000`
+Pushing a tag such as `v1.2.3` runs the full CI and, only if it passes, publishes the Docker images.
 
-Aplikacja web w kontenerze łączy się z API przez nginx (ten sam origin). Przy developmencie poza Dockerem domyślny adres API to `http://localhost:5000` (`desktop/lib/services/base.dart`).
+## More documentation
 
-
-**Additional informations:**  
-Saved data is in `desktop/data/csv/data.csv` (or `$SRP_CSV_DATA_DIR/data.csv`). Rows are written while recording, so data appears in the file during a session. If the existing file has a different header (the system changed), it is rotated to a new file instead of being appended to.
-
-How to run the test suites is in [docs/TESTING.md](docs/TESTING.md).
-
+- [docs/codegen.md](docs/codegen.md): the generator, `srp_app.json`, the REST and Socket.IO interfaces, the CSV format and CI
+- [docs/TESTING.md](docs/TESTING.md): the test suites, their setup and the known gaps
