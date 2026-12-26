@@ -560,6 +560,58 @@
           "divisor": null,
           "id": 32769,
           "max_age_ms": null,
+          "name": "refuelingStateEvent",
+          "slug": "refuelingstateevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        },
+        {
+          "divisor": null,
+          "id": 32770,
+          "max_age_ms": null,
+          "name": "gsValveCmdEvent",
+          "slug": "gsvalvecmdevent",
+          "smoothing": null,
+          "type": "uint8",
+          "unit": null
+        }
+      ],
+      "id": 524,
+      "major_version": 1,
+      "methods": [
+        {
+          "confirm": false,
+          "control": "form",
+          "id": 1,
+          "in_type": "RefuelRequestType",
+          "name": "StartRefueling",
+          "options": [],
+          "out_type": "bool",
+          "slug": "startrefueling"
+        },
+        {
+          "confirm": false,
+          "control": "text",
+          "id": 2,
+          "in_type": "uint8",
+          "name": "Abort",
+          "options": [],
+          "out_type": "bool",
+          "slug": "abort"
+        }
+      ],
+      "name": "FuelService",
+      "slug": "fuelservice"
+    },
+    {
+      "client_port": 10330,
+      "eventgroup_id": 32769,
+      "events": [
+        {
+          "divisor": null,
+          "id": 32769,
+          "max_age_ms": null,
           "name": "newEthanolMainValveEvent",
           "slug": "newethanolmainvalveevent",
           "smoothing": null,
@@ -627,7 +679,7 @@
       "slug": "secservoservice"
     },
     {
-      "client_port": 10330,
+      "client_port": 10331,
       "eventgroup_id": 32772,
       "events": [
         {
@@ -698,7 +750,7 @@
       "slug": "secenvapp"
     },
     {
-      "client_port": 10331,
+      "client_port": 10332,
       "eventgroup_id": 32769,
       "events": [
         {
@@ -759,7 +811,7 @@
       "slug": "envappfc"
     },
     {
-      "client_port": 10332,
+      "client_port": 10333,
       "eventgroup_id": 32769,
       "events": [
         {
@@ -780,7 +832,7 @@
       "slug": "radioservice"
     },
     {
-      "client_port": 10333,
+      "client_port": 10334,
       "eventgroup_id": 32769,
       "events": [
         {
@@ -822,7 +874,7 @@
       "slug": "fcfileloggerapp"
     },
     {
-      "client_port": 10334,
+      "client_port": 10335,
       "eventgroup_id": 32769,
       "events": [
         {
@@ -926,7 +978,7 @@
       "slug": "fcradioservice"
     },
     {
-      "client_port": 10335,
+      "client_port": 10336,
       "eventgroup_id": 32769,
       "events": [
         {
@@ -1084,6 +1136,16 @@
         "uint8"
       ]
     ],
+    "RefuelRequestType": [
+      [
+        "tank_id",
+        "uint8"
+      ],
+      [
+        "target_value",
+        "uint16"
+      ]
+    ],
     "SysStatType": [
       [
         "mem_usage",
@@ -1099,5 +1161,5 @@
       ]
     ]
   },
-  "system_definition_commit": "89bd9a3482969451fdfed920f7dcc1af2a0fd8a7"
+  "system_definition_commit": "e946dcd5dfe8b053b015771faa46a21c84f249cd"
 }
