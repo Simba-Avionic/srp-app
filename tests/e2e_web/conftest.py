@@ -59,6 +59,25 @@ NO_VALUE_TEXT = "-"
 TEXT_BOX_TAKEOVER_TIMEOUT_S = 10.0
 TEXT_BOX_TAKEOVER_POLL_MS = 20
 _FOCUSED_ELEMENT_OBJECT_GROUP = "focused-text-box"
+TEXT_BOX_SETTLE_TIMEOUT_MS = 10_000
+# Resolves once the box lies wholly inside the viewport and has not moved for two frames.
+SETTLE_IN_VIEW_JS = """async (box, timeoutMs) => {
+  const deadline = performance.now() + timeoutMs;
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const where = () => JSON.stringify(box.getBoundingClientRect());
+  let previous = where();
+  for (;;) {
+    await frame();
+    const current = where();
+    const rect = box.getBoundingClientRect();
+    const inView = rect.top >= 0 && rect.left >= 0 && rect.bottom <= window.innerHeight && rect.right <= window.innerWidth;
+    if (current === previous && inView) return;
+    if (performance.now() > deadline) {
+      throw new Error(`${box.getAttribute('aria-label')} did not come to rest wholly in view within ${timeoutMs} ms: ${current}`);
+    }
+    previous = current;
+  }
+}"""
 
 
 def method_button_suffixes(method: ManifestMethodSpec) -> tuple[str, ...]:
@@ -667,6 +686,11 @@ def type_into_text_box(page: Page, text_box: Locator, text: str) -> None:
     over only on its next frame: it writes its own text into the box and then starts listening for ``input`` events.
     Keys typed before that are wiped, so neither focus nor the box's value says Flutter is ready.
     """
+    # A box focused while partly outside the viewport (Flutter then scrolls it on screen) or still moving sometimes
+    # lost the focus to <body> before Flutter took it over, or lost the typed keys. So it gets focus only once it
+    # lies wholly in view and has stopped moving.
+    text_box.evaluate("box => box.scrollIntoView({block: 'center', inline: 'nearest'})")
+    text_box.evaluate(SETTLE_IN_VIEW_JS, TEXT_BOX_SETTLE_TIMEOUT_MS)
     # A click on a box that already has focus, like the autofocused password box, moves the focus to <flutter-view>.
     text_box.focus()
     expect(text_box).to_be_focused(timeout=10_000)
