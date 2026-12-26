@@ -138,6 +138,27 @@
         }
       }
     },
+    "FuelService": {
+      "methods": {
+        "Abort": {
+          "control": "buttons",
+          "options": [
+            {
+              "label": "ABORT OXIDIZER",
+              "value": 0
+            },
+            {
+              "label": "ABORT PFS",
+              "value": 1
+            }
+          ]
+        },
+        "StartRefueling": {
+          "control": "form",
+          "confirm": true
+        }
+      }
+    },
     "MainService": {
       "methods": {
         "setMode": {

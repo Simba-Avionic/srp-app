@@ -581,7 +581,7 @@
       "major_version": 1,
       "methods": [
         {
-          "confirm": false,
+          "confirm": true,
           "control": "form",
           "id": 1,
           "in_type": "RefuelRequestType",
@@ -592,11 +592,22 @@
         },
         {
           "confirm": false,
-          "control": "text",
+          "control": "buttons",
           "id": 2,
           "in_type": "uint8",
           "name": "Abort",
-          "options": [],
+          "options": [
+            {
+              "confirm": false,
+              "label": "ABORT OXIDIZER",
+              "value": 0
+            },
+            {
+              "confirm": false,
+              "label": "ABORT PFS",
+              "value": 1
+            }
+          ],
           "out_type": "bool",
           "slug": "abort"
         }

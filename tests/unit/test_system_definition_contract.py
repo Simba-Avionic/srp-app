@@ -15,6 +15,7 @@ pytestmark = pytest.mark.unit
 CONFIRMED_COMMANDS = {
     ("EngineService", "SetMode", "ARM"),
     ("EngineService", "SetMode", "LAUNCH"),
+    ("FuelService", "StartRefueling", None),
     ("MainService", "setMode", None),
     ("PrimerService", "StartPrime", None),
     ("RecoveryService", "OpenReefedParachute", None),

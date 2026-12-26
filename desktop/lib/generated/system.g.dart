@@ -251,7 +251,7 @@ const List<ServiceDef> serviceDefinitions = [
         inType: "RefuelRequestType",
         outType: "bool",
         control: MethodControl.form,
-        confirm: false,
+        confirm: true,
         options: [],
         inFields: [
           FieldDef(name: "tank_id", type: "uint8", length: null),
@@ -263,9 +263,12 @@ const List<ServiceDef> serviceDefinitions = [
         slug: "abort",
         inType: "uint8",
         outType: "bool",
-        control: MethodControl.text,
+        control: MethodControl.buttons,
         confirm: false,
-        options: [],
+        options: [
+          OptionDef(label: "ABORT OXIDIZER", value: 0, confirm: false),
+          OptionDef(label: "ABORT PFS", value: 1, confirm: false),
+        ],
       ),
     ],
     events: [
