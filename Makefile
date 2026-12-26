@@ -22,7 +22,7 @@ update-deps:
 	echo "Updating python packages..."
 	$(PYTHON) -m pip install -r requirements.txt
 	echo "Updating flutter packages and building web app.."
-	cd desktop && flutter pub upgrade && flutter build web --release
+	cd desktop && flutter pub upgrade && flutter build web --release --no-web-resources-cdn
 
 # Opcja 1: Odpala Backend + Web przez Nginx (Dla wielu osób przez przeglądarkę)
 run-all:
@@ -82,7 +82,7 @@ test-flutter:
 	cd desktop && ([ -f .dart_tool/package_config.json ] || flutter pub get) && flutter analyze --no-pub && flutter test
 
 build-web-e2e:
-	cd desktop && flutter build web --release --dart-define=BASE_URL= --no-wasm-dry-run
+	cd desktop && flutter build web --release --dart-define=BASE_URL= --no-wasm-dry-run --no-web-resources-cdn
 
 test-e2e-web:
 	$(PYTHON) -m pytest tests/e2e_web --timeout=180

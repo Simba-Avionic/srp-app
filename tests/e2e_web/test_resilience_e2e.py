@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -17,6 +18,7 @@ from tests.e2e_web.conftest import (
     expect_event_value,
     expect_method_result,
     login_as_admin,
+    observed_text,
     pinned_display,
     semantic_button,
     service_action_button,
@@ -46,6 +48,33 @@ def _expect_telemetry(page: Page, *, timeout: int = 15_000) -> None:
             expect_event_shows_a_value(page, sample.service.name, sample.event.name, timeout=timeout)
         else:
             expect_event_value(page, sample.service.name, sample.event.name, display_value, timeout=timeout)
+
+
+def test_should_open_without_asking_another_host_when_there_is_no_internet(
+    e2e_stack: FullE2EStack,
+    page: Page,
+) -> None:
+    # given
+    other_hosts: list[str] = []
+
+    def _block_other_hosts(route: Route) -> None:
+        if route.request.url.startswith(e2e_stack.base_url):
+            route.continue_()
+        else:
+            other_hosts.append(route.request.url)
+            route.abort("internetdisconnected")
+
+    page.route(re.compile(r"^https?://"), _block_other_hosts)
+    heading = page.get_by_role("heading", name="SRP-APP (Podgląd)", exact=True)
+    expected = {"opened": True, "requests to other hosts": []}
+
+    # when
+    page.goto(f"{e2e_stack.base_url}/", wait_until="domcontentloaded")
+    shown = observed_text(heading, bool)
+    observed = {"opened": shown is not None, "requests to other hosts": other_hosts}
+
+    # then
+    assert observed == expected
 
 
 def test_zero_console_or_page_errors_across_full_navigation_lifecycle(

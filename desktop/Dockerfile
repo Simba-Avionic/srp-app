@@ -24,7 +24,8 @@ RUN flutter pub get --enforce-lockfile
 COPY desktop/ ./
 RUN flutter build web --release \
     --dart-define=BASE_URL= \
-    --no-wasm-dry-run
+    --no-wasm-dry-run \
+    --no-web-resources-cdn
 
 FROM nginx:alpine
 
