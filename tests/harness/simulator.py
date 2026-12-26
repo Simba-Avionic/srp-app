@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import json
+import logging
 import os
 import re
 import signal
@@ -14,6 +15,8 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _LOG_TAIL_LIMIT = 8192
@@ -82,9 +85,7 @@ def _tail_snippet(text: str, max_chars: int = _LOG_TAIL_LIMIT) -> str:
     return f"... [truncated {len(text) - max_chars} chars] ...\n{text[-max_chars:]}"
 
 
-def _match_log_chunk(
-    chunk: str, pattern: str | re.Pattern[str], *, regex: bool
-) -> str | None:
+def _match_log_chunk(chunk: str, pattern: str | re.Pattern[str], *, regex: bool) -> str | None:
     if isinstance(pattern, re.Pattern):
         match = pattern.search(chunk)
         return match.group(0) if match is not None else None
@@ -158,11 +159,29 @@ def find_system_definition_dir() -> Path | None:
     return None
 
 
+def _find_array_field(system_def_dir: Path) -> str | None:
+    # srp-simulations (checked at fa21a35) packs every struct field with one struct format
+    # code and crashes on a fixed-length array field ([type, N]), so such a definition runs
+    # on the built-in simulator, which reads it through codegen.definitions.
+    someip_dir = system_def_dir / "someip"
+    if not someip_dir.is_dir():
+        return None
+    for json_path in sorted(someip_dir.rglob("*.json")):
+        try:
+            doc = json.loads(json_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        structs = doc.get("data_structure", {}) if isinstance(doc, dict) else {}
+        for struct_name, fields in structs.items() if isinstance(structs, dict) else ():
+            for field_name, type_ in fields.items() if isinstance(fields, dict) else ():
+                if isinstance(type_, list):
+                    return f"{json_path}: data_structure.{struct_name}.{field_name}"
+    return None
+
+
 def _count_defined_services(system_def_dir: Path | None) -> int:
     if system_def_dir is None:
-        raise FileNotFoundError(
-            "Could not locate system_definition directory to determine expected SOME/IP services."
-        )
+        raise FileNotFoundError("Could not locate system_definition directory to determine expected SOME/IP services.")
     someip_dir = system_def_dir / "someip" if (system_def_dir / "someip").is_dir() else system_def_dir
     count = 0
     for json_path in sorted(someip_dir.rglob("*.json")):
@@ -181,7 +200,7 @@ class SrpSimulatorProcess:
 
     IMPORTANT: Subprocess stdout/stderr is always redirected to a log file on disk
     (never ``subprocess.PIPE``) to prevent 64KB pipe buffer deadlocks when ``someipy``
-    emits high-volume warnings across 17 services.
+    emits high-volume warnings across every service.
     """
 
     def __init__(
@@ -212,14 +231,31 @@ class SrpSimulatorProcess:
             "true",
             "yes",
         }
-        self._use_builtin = force_builtin or not is_modern_srp_simulations(resolved_sim_dir)
+        srp_simulations_usable = resolved_sim_dir is not None and is_modern_srp_simulations(resolved_sim_dir)
+        array_field = None
+        if srp_simulations_usable and not force_builtin and resolved_sim_dir is not None:
+            array_field = _find_array_field(resolved_sim_dir.parent / "system_definition")
+        if array_field is not None:
+            logger.warning(
+                "srp-simulations at %s cannot load the fixed-length array field %s; using the built-in simulator",
+                resolved_sim_dir,
+                array_field,
+            )
+        self._use_builtin = force_builtin or not srp_simulations_usable or array_field is not None
+        # The built-in simulator is our own reading of system_definition; in CI it would hide a mismatch with the real one.
+        if not srp_simulations_usable and not force_builtin and os.environ.get("CI", "").strip().lower() == "true":
+            raise RuntimeError(
+                "CI=true needs the schema-driven srp-simulations (app/main.py and app/boards.py), "
+                f"but got {resolved_sim_dir}. Point SRP_SIMULATIONS_DIR at a current checkout, "
+                "or set SRP_USE_BUILTIN_SIMULATOR=1 to test against the built-in simulator."
+            )
         if self._use_builtin:
             sys_def = find_system_definition_dir()
             if sys_def is None:
                 raise FileNotFoundError(
                     "Could not locate schema-driven srp-simulations (app/boards.py) "
                     "nor system_definition for the built-in SOME/IP simulator. "
-                    "Set SRP_SIMULATIONS_DIR or SYSTEM_DEFINITION_DIR."
+                    "Run `git submodule update --init system_definition`, or set SRP_SIMULATIONS_DIR or SYSTEM_DEFINITION_DIR."
                 )
             self._system_def_dir: Path | None = sys_def
             self.sim_dir: Path | None = resolved_sim_dir
@@ -288,9 +324,7 @@ class SrpSimulatorProcess:
         poll_interval: float = 0.05,
     ) -> str:
         """Block until ``pattern`` matches the simulator log (at or after ``start_offset``)."""
-        compiled: str | re.Pattern[str] = (
-            re.compile(pattern) if (regex and isinstance(pattern, str)) else pattern
-        )
+        compiled: str | re.Pattern[str] = re.compile(pattern) if (regex and isinstance(pattern, str)) else pattern
         pat_desc = compiled.pattern if isinstance(compiled, re.Pattern) else compiled
         deadline = time.monotonic() + timeout
         while True:
@@ -332,9 +366,7 @@ class SrpSimulatorProcess:
         poll_interval: float = 0.05,
     ) -> str:
         """Async version of :meth:`wait_for_log`."""
-        compiled: str | re.Pattern[str] = (
-            re.compile(pattern) if (regex and isinstance(pattern, str)) else pattern
-        )
+        compiled: str | re.Pattern[str] = re.compile(pattern) if (regex and isinstance(pattern, str)) else pattern
         pat_desc = compiled.pattern if isinstance(compiled, re.Pattern) else compiled
         deadline = time.monotonic() + timeout
         while True:
@@ -404,11 +436,7 @@ class SrpSimulatorProcess:
         if "SD on" not in logs:
             return False
         if self.services:
-            return all(
-                re.search(rf"(?<!\w){re.escape(svc)}\s+\(id\s+\d+\)\s+offered at\s+", logs)
-                is not None
-                for svc in self.services
-            )
+            return all(re.search(rf"(?<!\w){re.escape(svc)}\s+\(id\s+\d+\)\s+offered at\s+", logs) is not None for svc in self.services)
         return len(_OFFERED_LINE_RE.findall(logs)) >= expected_offers
 
     def _resolve_sim_system_definition_dir(self) -> Path | None:
@@ -431,11 +459,7 @@ class SrpSimulatorProcess:
         else:
             self.work_dir.mkdir(parents=True, exist_ok=True)
 
-        expected_offers = (
-            len(self.services)
-            if self.services
-            else _count_defined_services(self._resolve_sim_system_definition_dir())
-        )
+        expected_offers = len(self.services) if self.services else _count_defined_services(self._resolve_sim_system_definition_dir())
 
         self.scenario_path.write_text(json.dumps(self.scenario, indent=2), encoding="utf-8")
 
@@ -443,11 +467,7 @@ class SrpSimulatorProcess:
         env["PYTHONUNBUFFERED"] = "1"
         existing_pythonpath = env.get("PYTHONPATH", "")
         py_root = str(REPO_ROOT) if self._use_builtin else str(self.sim_dir)
-        env["PYTHONPATH"] = (
-            f"{py_root}{os.pathsep}{existing_pythonpath}"
-            if existing_pythonpath
-            else py_root
-        )
+        env["PYTHONPATH"] = f"{py_root}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else py_root
 
         log_fh = open(self.log_path, "wb")
         try:

@@ -11,7 +11,7 @@ timeout = 60
 xfail_strict = true
 addopts = "-ra --strict-markers"
 markers = [
-    "unit: fast, isolated unit and wire-contract tests (no live sockets or simulators)",
+    "unit: fast, isolated unit tests (no live sockets or simulators)",
     "integration: full-stack backend integration tests against real srp-simulations over SOME/IP",
     "someip: tests exercising live SOME/IP Service Discovery, events, and RPC calls",
     "safety: rocket-operations safety, interlock, timeout, auth, and failure-mode tests",
@@ -28,3 +28,17 @@ filterwarnings = [
     "ignore::PendingDeprecationWarning:starlette.*",
     "ignore::PendingDeprecationWarning:fastapi.*",
 ]
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+ignore_missing_imports = true
+warn_redundant_casts = true
+warn_unused_ignores = true

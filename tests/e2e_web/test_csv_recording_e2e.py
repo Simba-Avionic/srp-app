@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime
-from pathlib import Path
 import re
 import time
-from typing import Iterator
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
 
 import httpx
-from playwright.sync_api import Page, expect
 import pytest
+from playwright.sync_api import Page
 
 from tests.e2e_web.conftest import (
+    E2E_SAMPLES,
     FullE2EStack,
-    expect_event_value,
+    expect_event_shows_a_value,
     login_as_admin,
+    observed_text,
     semantic_button,
 )
+from tests.manifest_helpers import TelemetrySample, csv_columns, required
 
 pytestmark = [
     pytest.mark.e2e_web,
@@ -27,6 +30,40 @@ pytestmark = [
     pytest.mark.someip,
     pytest.mark.timeout(180),
 ]
+
+
+# Exact cell text of every event column: every event is emitted, so none is empty.
+EXPECTED_LAST_ROW = {sample.csv_column: str(sample.served) for sample in E2E_SAMPLES}
+MIN_ROWS = 5
+TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
+
+
+def _shown_in_table(value: float) -> str:
+    """_formatFloatingPoint (desktop/lib/utils/format_utils.dart): 0, a whole number as an integer, else two decimals."""
+    if value == 0:
+        return "0"
+    if value % 1 == 0:
+        return str(int(value))
+    formatted = f"{value:.2f}"
+    return "0.00" if formatted == "-0.00" else formatted
+
+
+def _adjacent_runs(scaled: list[TelemetrySample]) -> list[tuple[TelemetrySample, ...]]:
+    """The scaled columns grouped into runs that sit next to each other in the CSV, in column order."""
+    position = {column: index for index, column in enumerate(csv_columns())}
+    runs: list[list[TelemetrySample]] = []
+    for sample in sorted(scaled, key=lambda sample: position[sample.csv_column]):
+        if runs and position[sample.csv_column] == position[runs[-1][-1].csv_column] + 1:
+            runs[-1].append(sample)
+        else:
+            runs.append([sample])
+    return [tuple(run) for run in runs]
+
+
+def _table_run(run: tuple[TelemetrySample, ...]) -> re.Pattern[str]:
+    """Consecutive cells of one preview row, in column order, never a piece of a longer number or of a timestamp."""
+    cells = r"\s+".join(re.escape(_shown_in_table(sample.served)) for sample in run)
+    return re.compile(rf"(?<![\d.]){cells}(?![\d])")
 
 
 @pytest.fixture(autouse=True)
@@ -54,138 +91,102 @@ def _wait_for_csv_rows(
             resp = client.get("/save/status")
             resp.raise_for_status()
             last_status = resp.json()
-            if (
-                last_status.get("collecting") is True
-                and int(last_status.get("row_count", 0)) >= min_rows
-            ):
+            if last_status.get("collecting") is True and int(last_status.get("row_count", 0)) >= min_rows:
                 return last_status
             page.wait_for_timeout(100)
     raise AssertionError(
-        f"Timed out after {timeout_s:.1f}s waiting for CSV recorder to write >= {min_rows} rows; "
-        f"last /save/status={last_status}"
+        f"Timed out after {timeout_s:.1f}s waiting for CSV recorder to write >= {min_rows} rows; last /save/status={last_status}"
     )
 
 
-def test_csv_recording_cancel_stop_preview_and_download_e2e(
+def test_should_record_preview_and_download_the_exact_rows_when_recording_is_stopped_after_one_cancel_e2e(
     e2e_stack: FullE2EStack,
     page: Page,
     tmp_path: Path,
 ) -> None:
-    """Full CSV lifecycle in Chromium: start -> cancel stop -> confirm stop -> preview -> download."""
+    # given
+    scaled = required([sample for sample in E2E_SAMPLES if sample.event.divisor is not None], "event with a divisor")
     login_as_admin(page, e2e_stack.base_url)
+    for sample in E2E_SAMPLES:
+        expect_event_shows_a_value(page, sample.service.name, sample.event.name, timeout=20_000)
+    expected = {
+        "start status": 200,
+        "recording after cancel": True,
+        "stop status": 200,
+        "status after stop": (False, True, True),
+        "preview": (0, True, {tuple(sample.csv_column for sample in run): True for run in _adjacent_runs(scaled)}),
+        "download name": "data.csv",
+        "header": csv_columns(),
+        "rows": (True, True, True),
+        "last row": EXPECTED_LAST_ROW,
+    }
 
-    # Wait until live telemetry from srp-simulations is flowing before recording CSV
-    expect_event_value(page, "EnvApp", "newTempEvent_1", "23.50", timeout=20_000)
-    expect_event_value(page, "EnvApp", "newOxidizerPressEvent", "45.25", timeout=15_000)
-    expect_event_value(page, "SecEnvApp", "newEthanolPressEvent", "32.15", timeout=15_000)
+    # when
+    observed = _record_preview_and_download(e2e_stack, page, tmp_path, scaled)
 
-    # 1. Start CSV recording via FAB
+    # then
+    assert observed == expected
+
+
+def _record_preview_and_download(e2e_stack: FullE2EStack, page: Page, tmp_path: Path, scaled: list[TelemetrySample]) -> dict[str, object]:
+    """Start, cancel a stop, confirm a stop, open the preview, go back and download; what each step showed."""
+    observed: dict[str, object] = {}
     start_fab = semantic_button(page, "Zapisz dane")
-    expect(start_fab).to_be_visible(timeout=10_000)
-    with page.expect_response(
-        lambda r: r.url.endswith("/save/start") and r.request.method == "POST",
-        timeout=15_000,
-    ) as start_resp:
+    start_fab.wait_for(timeout=10_000)
+    with page.expect_response(lambda r: r.url.endswith("/save/start") and r.request.method == "POST", timeout=15_000) as start:
         start_fab.click()
-    assert start_resp.value.status == 200
-
+    observed["start status"] = start.value.status
     stop_fab = semantic_button(page, "Zatrzymaj zapis")
-    expect(stop_fab).to_be_visible(timeout=10_000)
+    stop_fab.wait_for(timeout=10_000)
+    _wait_for_csv_rows(page, e2e_stack.backend_url, min_rows=MIN_ROWS, timeout_s=10.0)
 
-    # Poll /save/status instead of sleeping until at least 5 live telemetry rows are persisted
-    _wait_for_csv_rows(page, e2e_stack.backend_url, min_rows=5, timeout_s=10.0)
-
-    # 2. Click Stop FAB -> confirmation dialog appears -> click Cancel ('Nie') -> STILL recording!
     stop_fab.click()
     dialog_title = page.get_by_text("Zatrzymać zapis danych?", exact=True)
-    expect(dialog_title).to_be_visible(timeout=10_000)
+    dialog_title.wait_for(timeout=10_000)
     semantic_button(page, "Nie").click()
-
-    expect(dialog_title).to_have_count(0, timeout=10_000)
-    expect(stop_fab).to_be_visible(timeout=10_000)
-
+    dialog_title.wait_for(state="detached", timeout=10_000)
     with httpx.Client(base_url=e2e_stack.backend_url, timeout=10.0) as client:
-        status_still_running = client.get("/save/status").json()
-    assert status_still_running["collecting"] is True
+        observed["recording after cancel"] = client.get("/save/status").json()["collecting"]
 
-    # 3. Click Stop FAB again -> click Confirm ('Tak') -> recording stops
     stop_fab.click()
-    expect(dialog_title).to_be_visible(timeout=10_000)
-    with page.expect_response(
-        lambda r: r.url.endswith("/save/stop") and r.request.method == "POST",
-        timeout=15_000,
-    ) as stop_resp:
+    dialog_title.wait_for(timeout=10_000)
+    with page.expect_response(lambda r: r.url.endswith("/save/stop") and r.request.method == "POST", timeout=15_000) as stop:
         semantic_button(page, "Tak").click()
-    assert stop_resp.value.status == 200
-
-    expect(start_fab).to_be_visible(timeout=10_000)
-
+    observed["stop status"] = stop.value.status
+    start_fab.wait_for(timeout=10_000)
     with httpx.Client(base_url=e2e_stack.backend_url, timeout=10.0) as client:
-        status_stopped = client.get("/save/status").json()
-    assert status_stopped["collecting"] is False
-    assert status_stopped["exists"] is True
-    assert status_stopped["row_count"] >= 5
+        status = client.get("/save/status").json()
+    observed["status after stop"] = (status["collecting"], status["exists"], status["row_count"] >= MIN_ROWS)
 
-    # 4. Click 'Podgląd CSV' in sidebar -> verify CsvDataScreen opens with header + data rows
-    preview_btn = semantic_button(page, "Podgląd CSV")
-    expect(preview_btn).to_be_visible(timeout=10_000)
-    preview_btn.click()
-
-    expect(page.get_by_role("heading", name="Dane CSV", exact=True)).to_be_visible(timeout=15_000)
-    expect(page.get_by_text("No data available in the CSV file.", exact=True)).to_have_count(0)
-    expect(page.get_by_text("timestamp", exact=True)).to_be_visible(timeout=10_000)
-    # Verify recorded telemetry row values render inside the CSV data table
-    # (Flutter's SliverList merges row cells into a group text node; matching the exact
-    # consecutive pressure columns 18.75, 45.25, 30.50 cannot false-match timestamps).
-    expect(
-        page.get_by_text(re.compile(r"\b18\.75\s+45\.25\s+30\.50\b")).first
-    ).to_be_visible(timeout=10_000)
-
-    # 5. Navigate back to AppShell and click 'Pobierz CSV' -> capture real browser download
-    back_btn = page.get_by_role("button", name=re.compile(r"^(?:Back|Wstecz)$", re.IGNORECASE))
-    expect(back_btn).to_be_visible(timeout=10_000)
-    back_btn.click()
-    expect(page.get_by_role("heading", name="SRP-APP (Admin)", exact=True)).to_be_visible(
-        timeout=15_000
+    semantic_button(page, "Podgląd CSV").click()
+    page.get_by_role("heading", name="Dane CSV", exact=True).wait_for(timeout=15_000)
+    page.get_by_text("timestamp", exact=True).wait_for(timeout=10_000)
+    observed["preview"] = (
+        page.get_by_text("No data available in the CSV file.", exact=True).count(),
+        page.get_by_text("timestamp", exact=True).count() > 0,
+        {
+            tuple(sample.csv_column for sample in run): observed_text(page.get_by_text(_table_run(run)), lambda _text: True, timeout=10_000)
+            is not None
+            for run in _adjacent_runs(scaled)
+        },
     )
 
-    download_btn = semantic_button(page, "Pobierz CSV")
-    expect(download_btn).to_be_visible(timeout=10_000)
-
+    page.get_by_role("button", name=re.compile(r"^(?:Back|Wstecz)$", re.IGNORECASE)).click()
+    page.get_by_role("heading", name="SRP-APP (Admin)", exact=True).wait_for(timeout=15_000)
     with page.expect_download(timeout=15_000) as download_info:
-        download_btn.click()
-
+        semantic_button(page, "Pobierz CSV").click()
     download = download_info.value
-    assert download.suggested_filename == "data.csv"
-
+    observed["download name"] = download.suggested_filename
     downloaded_path = tmp_path / "downloaded_data.csv"
     download.save_as(downloaded_path)
-    assert downloaded_path.is_file()
-    raw_content = downloaded_path.read_text(encoding="utf-8")
-    assert raw_content.strip(), "Downloaded data.csv is empty"
-
-    rows = list(csv.reader(raw_content.splitlines()))
-    assert len(rows) >= 6, f"Expected header + >= 5 data rows, got {len(rows)} total rows"
-
-    header = rows[0]
-    data_rows = rows[1:]
-    assert header[0] == "timestamp"
-    assert len(header) == len(set(header)), "Duplicate columns in downloaded CSV header"
-    assert len(data_rows) >= 5
-
-    timestamps: list[datetime] = []
-    for idx, row in enumerate(data_rows):
-        assert len(row) == len(header), (
-            f"Row {idx} column count mismatch: {len(row)} != {len(header)}"
-        )
-        timestamps.append(datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S.%f"))
-
-    for earlier, later in zip(timestamps, timestamps[1:]):
-        assert later >= earlier, f"Timestamps not monotonic: {earlier} -> {later}"
-
-    col_idx = {col: i for i, col in enumerate(header)}
-    last_row = data_rows[-1]
-    assert float(last_row[col_idx["envapp_newtempevent_1"]]) == pytest.approx(23.5)
-    assert float(last_row[col_idx["envapp_newoxidizerpressevent"]]) == pytest.approx(45.25)
-    assert float(last_row[col_idx["secenvapp_newethanolpressevent"]]) == pytest.approx(32.15)
-    assert int(last_row[col_idx["engineservice_currentmode"]]) == 2
+    header, *data_rows = list(csv.reader(downloaded_path.read_text(encoding="utf-8").splitlines())) or [[]]
+    complete = all(len(row) == len(header) for row in data_rows)
+    timestamps = [datetime.strptime(row[0], TIMESTAMP_FORMAT) for row in data_rows] if complete else []
+    observed["header"] = header
+    observed["rows"] = (
+        len(data_rows) >= MIN_ROWS,
+        complete,
+        all(later >= earlier for earlier, later in zip(timestamps, timestamps[1:], strict=False)),
+    )
+    observed["last row"] = {column: cell for column, cell in zip(header, data_rows[-1], strict=True) if column in EXPECTED_LAST_ROW}
+    return observed

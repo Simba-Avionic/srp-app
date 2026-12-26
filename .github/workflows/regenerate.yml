@@ -1,0 +1,144 @@
+name: Regenerate from system_definition
+
+# Generates the app from the system definition and commits it, so a definition change arrives as a
+# PR that CI verifies and a person reviews and merges.
+#
+# - On a PR from a branch of this repo that changes system_definition or srp_app.json, it runs
+#   `make generate` and commits the result to the PR branch.
+#   PRs from forks are skipped, because their token cannot push; CI's `make generate-check` tells
+#   the author to regenerate.
+# - Run by hand, it branches from the default branch, moves system_definition to `definition_ref`
+#   (a branch, tag, commit or `pull/<n>/head` of system_definition), regenerates and pushes
+#   bot/system-definition-<sha>. The run summary links to open the PR, so a system_definition
+#   change can be tried before it is merged there.
+#
+# It needs no secret, only the built-in GITHUB_TOKEN. Its pushes do not start CI on their own
+# without a maintainer's approval, so after pushing it starts CI on the branch with
+# `gh workflow run`. A PR may also list "workflows awaiting approval" for that push; they can be
+# approved or ignored.
+on:
+  pull_request:
+    paths:
+      # A submodule bump shows up as this path.
+      - system_definition
+      - srp_app.json
+  workflow_dispatch:
+    inputs:
+      definition_ref:
+        description: Ref of system_definition to generate from (branch, tag, commit or pull/<n>/head)
+        type: string
+        default: master
+
+permissions:
+  contents: write
+  actions: write
+
+# Never cancel a run: one cancelled between its push and `gh workflow run` leaves a commit with no CI.
+concurrency:
+  group: regenerate-${{ github.event.pull_request.number || 'dispatch' }}
+  cancel-in-progress: false
+
+env:
+  BOT_NAME: github-actions[bot]
+  BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  GENERATED_PATHS: generated desktop/lib/generated
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  regenerate:
+    name: Regenerate the app
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout srp-app with the system_definition submodule
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.event.repository.default_branch }}
+          submodules: true
+
+      - name: Move system_definition to the requested ref
+        id: definition
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DEFINITION_REF: ${{ inputs.definition_ref }}
+        run: |
+          git -C system_definition fetch --quiet origin -- "$DEFINITION_REF"
+          git -C system_definition checkout --quiet --detach FETCH_HEAD
+          sha=$(git -C system_definition rev-parse --short HEAD)
+          branch="bot/system-definition-$sha"
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then
+            echo "::error::$branch already exists; merge or delete it, then run this again"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Generate
+        run: make generate
+
+      - name: Commit to the PR branch and start CI
+        if: github.event_name == 'pull_request'
+        env:
+          BRANCH: ${{ github.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- $GENERATED_PATHS
+          if git diff --cached --quiet; then
+            echo "The generated files are already up to date."
+            exit 0
+          fi
+          git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" commit --quiet \
+            -m "chore: regenerate from system_definition $(git -C system_definition rev-parse --short HEAD)"
+          if ! git push origin "HEAD:refs/heads/$BRANCH"; then
+            echo "::error::Could not push to $BRANCH; it probably moved during this run, which then runs again for the new commit"
+            exit 1
+          fi
+          gh workflow run ci.yml --ref "$BRANCH"
+
+      - name: Push the branch and start CI
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DEFINITION_REF: ${{ inputs.definition_ref }}
+          SHA: ${{ steps.definition.outputs.sha }}
+          BRANCH: ${{ steps.definition.outputs.branch }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          COMPARE_URL: ${{ github.server_url }}/${{ github.repository }}/compare
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- system_definition $GENERATED_PATHS
+          if git diff --cached --quiet; then
+            echo "$BASE_BRANCH already matches system_definition $DEFINITION_REF ($SHA); nothing to push." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" commit --quiet \
+            -m "chore: regenerate from system_definition $SHA"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          gh workflow run ci.yml --ref "$BRANCH"
+          {
+            echo "Pushed \`$BRANCH\`: system_definition \`$DEFINITION_REF\` (\`$SHA\`), regenerated. CI is running on it."
+            echo
+            echo "Open the PR: $COMPARE_URL/$BASE_BRANCH...$BRANCH?expand=1"
+            if [[ "$DEFINITION_REF" == pull/* || "$DEFINITION_REF" == refs/pull/* ]]; then
+              echo
+              echo "> [!WARNING]"
+              echo "> Built from an unmerged system_definition PR. Do not merge it until that PR is merged; then run this workflow again with \`master\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

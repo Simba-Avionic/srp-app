@@ -13,6 +13,4 @@ desktop/android
 logs
 *.log
 system_definition
-MODULE.bazel
-MODULE.bazel.lock
 agent-transcripts

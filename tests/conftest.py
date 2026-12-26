@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import sys
-from contextlib import contextmanager
+import time
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any
 
+import httpx
 import pytest
+import socketio
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -19,14 +24,14 @@ if str(REPO_ROOT) not in sys.path:
 from tests.harness import (  # noqa: E402
     SrpBackendProcess,
     SrpSimulatorProcess,
-    SrpWebProxyServer,
-    find_free_port,
     find_srp_simulations_dir,
     find_system_definition_dir,
 )
+from tests.manifest_helpers import ecu_calls, typed  # noqa: E402
 
 logger = logging.getLogger(__name__)
 _DEFAULT_SD_PORT = 30490
+SYSTEM_DEFINITION_HINT = "run `git submodule update --init system_definition` (or set SYSTEM_DEFINITION_DIR)"
 
 
 @dataclass
@@ -111,6 +116,130 @@ def start_live_someip_stack(
             raise errors[0]
 
 
+ECU_CALL_WAIT_S = 5.0
+# How long to watch the simulator log for a call that must not come.
+NO_CALL_WAIT_S = 0.5
+ECU_LOG_POLL_S = 0.05
+HTTP_TIMEOUT_S = 15.0
+
+
+async def post_commands(
+    stack: LiveSomeIpStack,
+    posts: list[tuple[str, dict[str, Any] | bytes]],
+    expected_calls: list[str],
+    *,
+    at_once: bool = True,
+) -> tuple[list[tuple[int, Any]], list[str]]:
+    """POST each (path, JSON body or raw bytes); return every (status, typed body) and the sorted calls the simulator logged.
+
+    Waits until ``expected_calls`` are all logged (or ECU_CALL_WAIT_S passes), so an extra call shows up in the result.
+    """
+    offset = stack.sim.log_offset()
+    async with httpx.AsyncClient(base_url=stack.base_url, timeout=HTTP_TIMEOUT_S) as client:
+        if at_once:
+            responses = list(await asyncio.gather(*(_post(client, path, body) for path, body in posts)))
+        else:
+            responses = [await _post(client, path, body) for path, body in posts]
+    calls = await _logged_calls(stack, offset, expected_calls)
+    return [(response.status_code, typed(response.json())) for response in responses], sorted(calls)
+
+
+async def _post(client: httpx.AsyncClient, path: str, body: dict[str, Any] | bytes) -> httpx.Response:
+    if isinstance(body, bytes):
+        return await client.post(path, content=body, headers={"Content-Type": "application/json"})
+    return await client.post(path, json=body)
+
+
+async def _logged_calls(stack: LiveSomeIpStack, offset: int, expected_calls: list[str]) -> list[str]:
+    wanted = sorted(expected_calls)
+    deadline = time.monotonic() + (ECU_CALL_WAIT_S if wanted else NO_CALL_WAIT_S)
+    while True:
+        calls = ecu_calls(stack.sim.read_logs(start_offset=offset))
+        if (wanted and len(calls) >= len(wanted)) or time.monotonic() > deadline:
+            return calls
+        await asyncio.sleep(ECU_LOG_POLL_S)
+
+
+POLL_REQUEST = "Requesting event data"
+POLL_REPLY_WAIT_S = 0.5
+POLL_PAUSE_S = 0.15
+
+
+def has_value(payload: Any) -> bool:
+    return isinstance(payload, dict) and payload.get("response") is not None
+
+
+async def poll_events(
+    base_url: str,
+    events: Iterable[tuple[str, str]],
+    *,
+    accept: Callable[[tuple[str, str], Any], bool] = lambda _key, payload: has_value(payload),
+    timeout: float = 12.0,
+    stack: LiveSomeIpStack | None = None,
+) -> dict[tuple[str, str], Any]:
+    """Poll each (namespace, event slug) over one Socket.IO client until ``accept`` takes its reply; return the accepted replies."""
+    wanted = list(dict.fromkeys(events))
+    namespaces = sorted({namespace for namespace, _ in wanted})
+    client = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
+    accepted: dict[tuple[str, str], Any] = {}
+    latest: dict[tuple[str, str], Any] = {}
+    server_errors: list[tuple[str, Any]] = []
+    replied = asyncio.Event()
+
+    def _on_reply(key: tuple[str, str]) -> Callable[[Any], None]:
+        def _handler(payload: Any) -> None:
+            latest[key] = payload
+            if accept(key, payload):
+                accepted[key] = payload
+            replied.set()
+
+        return _handler
+
+    def _on_error(namespace: str) -> Callable[[Any], None]:
+        def _handler(payload: Any) -> None:
+            server_errors.append((namespace, payload))
+            replied.set()
+
+        return _handler
+
+    for key in wanted:
+        client.on(key[1], _on_reply(key), namespace=key[0])
+    for namespace in namespaces:
+        client.on("event_error", _on_error(namespace), namespace=namespace)
+
+    try:
+        await client.connect(base_url, namespaces=namespaces, transports=["websocket"])
+        deadline = time.monotonic() + timeout
+        while len(accepted) < len(wanted) and time.monotonic() < deadline:
+            if stack is not None:
+                _check_stack_alive(stack)
+            if server_errors:
+                raise RuntimeError(f"Server emitted event_error: {server_errors!r}")
+            replied.clear()
+            for namespace, event_slug in wanted:
+                if (namespace, event_slug) not in accepted:
+                    await client.emit(event_slug, POLL_REQUEST, namespace=namespace)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(replied.wait(), timeout=POLL_REPLY_WAIT_S)
+            await asyncio.sleep(POLL_PAUSE_S)
+        if server_errors:
+            raise RuntimeError(f"Server emitted event_error: {server_errors!r}")
+        missing = {key: latest.get(key) for key in wanted if key not in accepted}
+        if missing:
+            raise TimeoutError(f"Timed out after {timeout:.1f}s polling Socket.IO; not accepted (last reply): {missing!r}")
+        return accepted
+    finally:
+        if client.connected:
+            await client.disconnect()
+
+
+def _check_stack_alive(stack: LiveSomeIpStack) -> None:
+    if not stack.sim.is_running:
+        raise RuntimeError(f"The simulator exited unexpectedly.\nRecent simulator logs:\n{stack.sim.read_logs()[-2000:]}")
+    if not stack.backend.is_running:
+        raise RuntimeError(f"The backend exited unexpectedly.\nRecent backend logs:\n{stack.backend.read_logs()[-2000:]}")
+
+
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
     return REPO_ROOT
@@ -126,10 +255,7 @@ def srp_simulations_dir() -> Path | None:
     path = find_srp_simulations_dir()
     sys_def = find_system_definition_dir()
     if path is None and sys_def is None:
-        msg = (
-            "Neither srp-simulations nor system_definition repository was found "
-            "(set SRP_SIMULATIONS_DIR / SYSTEM_DEFINITION_DIR or clone sibling repos)."
-        )
+        msg = f"system_definition not found and no srp-simulations checkout given; {SYSTEM_DEFINITION_HINT}"
         if os.environ.get("CI", "").strip().lower() == "true":
             pytest.fail(msg)
         pytest.skip(msg)
@@ -140,10 +266,7 @@ def srp_simulations_dir() -> Path | None:
 def system_definition_dir() -> Path:
     path = find_system_definition_dir()
     if path is None:
-        msg = (
-            "system_definition repository not found "
-            "(set SYSTEM_DEFINITION_DIR or clone sibling repo)"
-        )
+        msg = f"system_definition not found; {SYSTEM_DEFINITION_HINT}"
         if os.environ.get("CI") == "true":
             pytest.fail(f"{msg} (CI=true forbids skipping contract checks)")
         pytest.skip(msg)
@@ -151,15 +274,9 @@ def system_definition_dir() -> Path:
 
 
 @pytest.fixture
-def free_port() -> int:
-    return find_free_port()
-
-
-@pytest.fixture
 def _harness_teardown_registry() -> Iterator[dict[str, list[Any]]]:
-    """Ensure spawned harness resources tear down strictly in order: web_proxy -> backend -> simulator."""
+    """Ensure spawned harness resources tear down strictly in order: backend -> simulator."""
     registry: dict[str, list[Any]] = {
-        "web_proxy": [],
         "backend": [],
         "simulator": [],
     }
@@ -167,7 +284,7 @@ def _harness_teardown_registry() -> Iterator[dict[str, list[Any]]]:
         yield registry
     finally:
         errors: list[Exception] = []
-        for bucket in ("web_proxy", "backend", "simulator"):
+        for bucket in ("backend", "simulator"):
             for inst in reversed(registry[bucket]):
                 try:
                     inst.stop()
@@ -258,42 +375,12 @@ def backend_factory(
     yield _create
 
 
-@pytest.fixture
-def web_proxy_factory(
-    _harness_teardown_registry: dict[str, list[Any]],
-) -> Iterator[Callable[..., SrpWebProxyServer]]:
-    """Factory fixture spawning threaded SrpWebProxyServer instances cleaned up on teardown."""
-    spawned: list[SrpWebProxyServer] = []
-
-    def _create(
-        backend_base_url: str,
-        *,
-        admin_password: str = "srp-admin",
-        static_dir: Path | None = None,
-        start: bool = True,
-        **kwargs: Any,
-    ) -> SrpWebProxyServer:
-        proxy = SrpWebProxyServer(
-            backend_base_url=backend_base_url,
-            static_dir=static_dir,
-            admin_password=admin_password,
-            **kwargs,
-        )
-        spawned.append(proxy)
-        _harness_teardown_registry["web_proxy"].append(proxy)
-        if start:
-            proxy.start()
-        return proxy
-
-    yield _create
-
-
 @pytest.fixture(scope="module")
 def live_someip_stack(
     tmp_path_factory: pytest.TempPathFactory,
     srp_simulations_dir: Path,
 ) -> Iterator[LiveSomeIpStack]:
-    """Module-scoped loopback SOME/IP stack (all 17 simulated services + backend)."""
+    """Module-scoped loopback SOME/IP stack (every simulated service + backend)."""
     work_dir = tmp_path_factory.mktemp("live_someip_stack")
     with start_live_someip_stack(work_dir=work_dir) as stack:
         yield stack

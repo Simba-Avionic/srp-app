@@ -53,7 +53,7 @@ test-results/
 
 # Środowiska wirtualne Python
 venv/
-.venv/
+.venv
 env/
 ENV/
 build/
@@ -111,4 +111,4 @@ node_modules/
 *.secret
 
 
-desktop/data/csv/data.csv
+desktop/data/csv/*.csv

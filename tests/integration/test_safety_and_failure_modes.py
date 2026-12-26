@@ -1,84 +1,152 @@
 """Safety-critical latency, valve actuation, concurrency, fuzzing, fault-injection, CORS, and auth tests.
 
-Every SOME/IP test runs against the real ``srp-simulations`` (127.0.0.2) <->
-``srp-app`` (127.0.0.1) UDP SOME/IP stack. Class-scoped fixtures ensure that
-only ONE simulator/backend pair owns ``SD_PORT=30490`` at any given time.
+Every SOME/IP test runs against the simulator (127.0.0.2) <-> ``srp-app`` (127.0.0.1) UDP SOME/IP
+stack. Class-scoped fixtures ensure that only ONE simulator/backend pair owns ``SD_PORT=30490`` at
+any given time. Subjects come from the manifest; only the ABORT command is named, because the
+overlay (srp_app.json) names it and its latency is a safety requirement of its own.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
-import re
+import json
 import time
-from typing import Any, Iterator
+from collections.abc import Iterator
+from typing import Any, NamedTuple
 
 import httpx
 import pytest
 import socketio
 
-from tests.conftest import LiveSomeIpStack, start_live_someip_stack
+from codegen.definitions import INTEGER_RANGES, VOID
+from codegen.model import MethodSpec, ServiceSpec
+from proxy.app.service_client import SERVICE_FIND_TIMEOUT_S
+from tests import manifest_helpers
+from tests.conftest import POLL_REQUEST, LiveSomeIpStack, has_value, poll_events, post_commands, start_live_someip_stack
 from tests.harness import SrpBackendProcess, SrpSimulatorProcess
+from tests.manifest_helpers import TEXT_CONTROL_SAMPLE, TelemetrySample, ecu_call, method_path, method_payload, required, typed
 
 pytestmark = [pytest.mark.integration, pytest.mark.safety, pytest.mark.someip]
 
-SAFETY_SCENARIO: dict[str, list[dict[str, Any]]] = {
-    "EngineService": [
-        {"event": "CurrentMode", "value": 2, "seconds_after_start": 0.2},
-    ],
-    "EnvApp": [
-        {"event": "newTempEvent_1", "value": 210, "seconds_after_start": 0.2},
-        {"event": "newOxidizerPressEvent", "value": 4200, "seconds_after_start": 0.2},
-    ],
-    "ServoService": [
-        {"event": "newOxidizerMainValveEvent", "value": 0, "seconds_after_start": 0.2},
-    ],
-}
+SAMPLES: tuple[TelemetrySample, ...] = manifest_helpers.telemetry_samples()
+SAFETY_SCENARIO: dict[str, list[dict[str, Any]]] = manifest_helpers.telemetry_scenario(SAMPLES)
+POLLER_COUNT = 3
+# The first event of each of the first services, so the pollers load several namespaces.
+POLLED_SAMPLES: list[TelemetrySample] = manifest_helpers.first_of_each(SAMPLES, key=lambda sample: sample.service.name)[:POLLER_COUNT]
 
-ALL_7_VALVES: list[tuple[str, str, str, str]] = [
-    (
-        "/servoservice/setoxidizermainvalve",
-        "setoxidizermainvalve",
-        "ServoService",
-        "SetOxidizerMainValve",
-    ),
-    (
-        "/servoservice/setoxidizerventvalve",
-        "setoxidizerventvalve",
-        "ServoService",
-        "SetOxidizerVentValve",
-    ),
-    (
-        "/servoservice/setoxidizerdumpvalve",
-        "setoxidizerdumpvalve",
-        "ServoService",
-        "SetOxidizerDumpValve",
-    ),
-    (
-        "/servoservice/setpressurefeedmainvalve",
-        "setpressurefeedmainvalve",
-        "ServoService",
-        "SetPressureFeedMainValve",
-    ),
-    (
-        "/servoservice/setpressurefeedventvalve",
-        "setpressurefeedventvalve",
-        "ServoService",
-        "SetPressureFeedVentValve",
-    ),
-    (
-        "/secservoservice/setetanolmainvalve",
-        "setetanolmainvalve",
-        "SecServoService",
-        "SetEtanolMainValve",
-    ),
-    (
-        "/secservoservice/setethanolventvalve",
-        "setethanolventvalve",
-        "SecServoService",
-        "SetEthanolVentValve",
-    ),
+ABORT_SERVICE = "EngineService"
+ABORT_METHOD = "SetMode"
+ABORT_LABEL = "ABORT"
+OPEN_LABEL = "OPEN"
+CLOSE_LABEL = "CLOSE"
+NOT_A_NUMBER = "not_a_number"
+NON_INTEGER = 1.5
+WRONG_KEY = "wrong_key"
+STALE_WAIT_S = 6.0
+STALE_AGE_MS = 5000
+SILENT_EVENT_DELAY_S = 3.0
+EVIL_ORIGIN = "https://evil.example"
+LATENCY_SAMPLES = 25  # int(0.95 * 24) == 22, strictly distinct from max (index 24)
+LATENCY_BUDGET_MS = 250.0
+WITHIN_BUDGET = "within budget"
+CONFLICT_ROUNDS = 3
+RAPID_CYCLES = 2
+AUTH_REJECTED = frozenset({401, 403})
+INPUT_REJECTED = frozenset({400, 401, 403, 422})
+OFFLINE_CLIENT_TIMEOUT_S = 5.5
+ECU_RETURN_SETTLE_S = 2.0
+ECU_RETURN_TIMEOUT_S = 15.0
+
+
+def _option_value(method: MethodSpec, label: str) -> Any:
+    return next(option.value for option in method.options if option.label == label)
+
+
+def _methods() -> list[tuple[ServiceSpec, MethodSpec]]:
+    return [(service, method) for service in manifest_helpers.services_with_methods() for method in service.methods]
+
+
+def _valid_value(method: MethodSpec) -> Any:
+    if method.in_type == VOID:
+        return None
+    return method.options[0].value if method.options else TEXT_CONTROL_SAMPLE
+
+
+def _accepted(method: MethodSpec) -> tuple[int, Any]:
+    return 200, typed({"result": manifest_helpers.simulator_reply(method.out_type)})
+
+
+def _rejected(error: str) -> tuple[int, Any]:
+    return 422, typed({"error": error})
+
+
+class Command(NamedTuple):
+    """The POST that sends a value, the call the simulator must log for it, and the answer the backend must give."""
+
+    post: tuple[str, dict[str, Any]]
+    call: str
+    accepted: tuple[int, Any]
+
+
+def _command(service: ServiceSpec, method: MethodSpec, value: Any) -> Command:
+    return Command((method_path(service, method), method_payload(method, value)), ecu_call(service, method, value), _accepted(method))
+
+
+async def _send(stack: LiveSomeIpStack, commands: list[Command], *, at_once: bool = True) -> tuple[list[tuple[int, Any]], list[str]]:
+    return await post_commands(stack, [command.post for command in commands], [command.call for command in commands], at_once=at_once)
+
+
+def _delivered(commands: list[Command]) -> tuple[list[tuple[int, Any]], list[str]]:
+    return [command.accepted for command in commands], sorted(command.call for command in commands)
+
+
+def _non_option_value(method: MethodSpec) -> int:
+    low, high = INTEGER_RANGES[method.in_type]
+    allowed = {option.value for option in method.options}
+    return next(value for value in range(low, high + 1) if value not in allowed)
+
+
+def _bad_inputs(method: MethodSpec) -> list[tuple[str, bytes, str]]:
+    """Every malformed body for an integer input, and the exact 422 error it must get."""
+    slug, type_name = method.slug, method.in_type
+    low, high = INTEGER_RANGES[type_name]
+    out_of_range = f"is not a {type_name} ({low} to {high})"
+    cases: list[tuple[str, object, str]] = [
+        ("below-range", {slug: low - 1}, f"{slug}: {low - 1} {out_of_range}"),
+        ("above-range", {slug: high + 1}, f"{slug}: {high + 1} {out_of_range}"),
+        ("not-a-number", {slug: NOT_A_NUMBER}, f"{slug}: {NOT_A_NUMBER!r} is not an integer"),
+        ("missing", {}, f"{slug}: the body must have exactly the key {slug!r}, got keys []"),
+        ("wrong-key", {WRONG_KEY: _valid_value(method)}, f"{slug}: the body must have exactly the key {slug!r}, got keys [{WRONG_KEY!r}]"),
+        ("null-value", {slug: None}, f"{slug}: None is not an integer"),
+        ("float", {slug: NON_INTEGER}, f"{slug}: {NON_INTEGER} is not an integer"),
+        ("true", {slug: True}, f"{slug}: True is not an integer"),
+        ("false", {slug: False}, f"{slug}: False is not an integer"),
+        ("null-body", None, f"{slug}: the body must be a JSON object, got None"),
+    ]
+    encoded = [(label, json.dumps(body).encode(), error) for label, body, error in cases]
+    return encoded + [("empty-body", b"", "the body is not valid JSON: Expecting value: line 1 column 1 (char 0)")]
+
+
+ABORT_SERVICE_SPEC = manifest_helpers.service(ABORT_SERVICE)
+ABORT_METHOD_SPEC = manifest_helpers.method(ABORT_SERVICE, ABORT_METHOD)
+ABORT = _command(ABORT_SERVICE_SPEC, ABORT_METHOD_SPEC, _option_value(ABORT_METHOD_SPEC, ABORT_LABEL))
+# Every two-way valve the overlay describes: a buttons method with an OPEN and a CLOSE option.
+VALVES: list[tuple[ServiceSpec, MethodSpec]] = [
+    (service, method) for service, method in _methods() if {OPEN_LABEL, CLOSE_LABEL} <= {option.label for option in method.options}
 ]
+VALVES_WHAT = "two-way valve (a buttons method with OPEN and CLOSE options)"
+BUTTONS_METHODS: list[tuple[ServiceSpec, MethodSpec]] = [(service, method) for service, method in _methods() if method.control == "buttons"]
+INTEGER_INPUT_METHODS: list[tuple[ServiceSpec, MethodSpec]] = [
+    (service, method) for service, method in _methods() if method.in_type in INTEGER_RANGES
+]
+# Pyrotechnics: commands without input that the overlay guards with a confirm dialog.
+PYRO_METHODS: list[tuple[ServiceSpec, MethodSpec]] = [
+    (service, method) for service, method in _methods() if method.confirm and method.in_type == VOID
+]
+
+
+def _method_params(methods: list[tuple[ServiceSpec, MethodSpec]]) -> list[Any]:
+    return [pytest.param(service, method, id=f"{service.name}.{method.name}") for service, method in methods]
 
 
 def _p95(samples_ms: list[float]) -> float:
@@ -86,112 +154,23 @@ def _p95(samples_ms: list[float]) -> float:
     if not samples_ms:
         raise ValueError("Cannot compute p95 of empty samples")
     ordered = sorted(samples_ms)
-    idx = int(0.95 * (len(ordered) - 1))
-    return ordered[idx]
+    return ordered[int(0.95 * (len(ordered) - 1))]
 
 
-def _optional_auth_headers() -> dict[str, str]:
-    """Optional auth headers for future rewrite decoupling (non-auth xfails must not deadlock on 401/403)."""
-    token = os.environ.get("SRP_TEST_AUTH_TOKEN")
-    return {"Authorization": f"Bearer {token}"} if token else {}
+def _within_budget(samples_ms: list[float]) -> str | list[float]:
+    """WITHIN_BUDGET when the p95 meets the budget, else every sample, so a failure shows the numbers."""
+    return WITHIN_BUDGET if _p95(samples_ms) < LATENCY_BUDGET_MS else samples_ms
 
 
-def _fail_if_auth_blocked(resp: httpx.Response, endpoint: str) -> None:
-    """Raise RuntimeError (outside raises=AssertionError) if future auth blocks a non-auth xfail."""
-    if resp.status_code in (401, 403):
-        raise RuntimeError(
-            f"Non-auth rewrite test for {endpoint} received HTTP {resp.status_code}; "
-            "provide SRP_TEST_AUTH_TOKEN so validation/timeout xfails remain decoupled from auth."
-        )
-
-
-def _assert_strict_true_rpc(resp: httpx.Response, context: str) -> None:
-    assert resp.status_code == 200, f"{context} returned {resp.status_code}: {resp.text}"
-    body = resp.json()
-    assert isinstance(body, dict) and set(body.keys()) == {"result"}, (
-        f"{context} unexpected response shape: {body!r}"
+async def _wait_for_sample(base_url: str, sample: TelemetrySample, timeout: float = 12.0) -> dict[str, Any]:
+    """Poll until ``sample`` is served with its exact value."""
+    replies = await poll_events(
+        base_url,
+        [sample.key],
+        accept=lambda _key, payload: has_value(payload) and typed(payload["response"]) == typed(sample.served),
+        timeout=timeout,
     )
-    assert type(body["result"]) is bool and body["result"] is True, (
-        f"{context} expected strict bool True, got {body['result']!r}"
-    )
-
-
-async def _poll_once(
-    base_url: str,
-    namespace: str,
-    event_name: str,
-    timeout: float = 5.0,
-) -> dict[str, Any]:
-    """Connect to ``namespace``, emit one poll request, and return the server reply."""
-    client = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
-    done = asyncio.Event()
-    result: dict[str, Any] = {}
-    errors: list[Any] = []
-
-    @client.on("event_error", namespace=namespace)
-    async def _on_err(payload: Any) -> None:
-        errors.append(payload)
-        done.set()
-
-    @client.on(event_name, namespace=namespace)
-    async def _on_event(payload: Any) -> None:
-        result["payload"] = payload
-        done.set()
-
-    try:
-        await client.connect(base_url, namespaces=[namespace], transports=["websocket"])
-        await client.emit(event_name, "Requesting event data", namespace=namespace)
-        await asyncio.wait_for(done.wait(), timeout=timeout)
-        if errors:
-            raise RuntimeError(f"Server emitted event_error on {namespace}: {errors!r}")
-        return result["payload"]
-    finally:
-        if client.connected:
-            await client.disconnect()
-
-
-async def _wait_for_engine_mode(
-    base_url: str, expected_mode: int, timeout: float = 12.0
-) -> dict[str, Any]:
-    """Poll /engineservice:currentmode until it equals ``expected_mode``."""
-    client = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
-    latest: dict[str, Any] = {"payload": None}
-    updated = asyncio.Event()
-    errors: list[Any] = []
-
-    @client.on("event_error", namespace="/engineservice")
-    async def _on_err(payload: Any) -> None:
-        errors.append(payload)
-        updated.set()
-
-    @client.on("currentmode", namespace="/engineservice")
-    async def _on_mode(payload: Any) -> None:
-        latest["payload"] = payload
-        updated.set()
-
-    try:
-        await client.connect(base_url, namespaces=["/engineservice"], transports=["websocket"])
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if errors:
-                raise RuntimeError(f"Server emitted event_error: {errors!r}")
-            updated.clear()
-            await client.emit("currentmode", "Requesting event data", namespace="/engineservice")
-            try:
-                await asyncio.wait_for(updated.wait(), timeout=1.0)
-            except asyncio.TimeoutError:
-                continue
-            payload = latest["payload"]
-            if isinstance(payload, dict) and payload.get("response") == expected_mode:
-                return payload
-            await asyncio.sleep(0.15)
-        raise TimeoutError(
-            f"Timed out waiting for EngineService.currentmode == {expected_mode} "
-            f"(last payload: {latest['payload']!r})"
-        )
-    finally:
-        if client.connected:
-            await client.disconnect()
+    return replies[sample.key]
 
 
 @pytest.fixture(scope="class")
@@ -209,657 +188,334 @@ def safety_live_stack(
         yield stack
 
 
+async def _abort_under_load(stack: LiveSomeIpStack, valves: list[tuple[ServiceSpec, MethodSpec]]) -> dict[str, Any]:
+    """ABORT and a valve CLOSE, LATENCY_SAMPLES times each, under 10 Hz CSV, Socket.IO pollers and a valve storm."""
+    base_url = stack.base_url
+    stop_load = asyncio.Event()
+    pollers_ready = [asyncio.Event() for _ in range(POLLER_COUNT)]
+    poller_replies = [0] * POLLER_COUNT
+    replies: list[tuple[int, Any]] = []
+    polled_namespaces = sorted({sample.namespace for sample in POLLED_SAMPLES})
+    close_service, close_valve = valves[0]
+    close_post = _command(close_service, close_valve, _option_value(close_valve, CLOSE_LABEL)).post
+    accepted = [_accepted(ABORT_METHOD_SPEC)] + [_accepted(valve) for _service, valve in valves]
+
+    async def _poller(index: int) -> None:
+        client = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
+        errors: list[Any] = []
+
+        def _count_reply(_payload: Any) -> None:
+            poller_replies[index] += 1
+
+        for namespace in polled_namespaces:
+            client.on("event_error", lambda payload, namespace=namespace: errors.append((namespace, payload)), namespace=namespace)
+        for sample in POLLED_SAMPLES:
+            client.on(sample.event.slug, _count_reply, namespace=sample.namespace)
+        try:
+            await client.connect(base_url, namespaces=polled_namespaces, transports=["websocket"])
+            pollers_ready[index].set()
+            while not stop_load.is_set() and not errors:
+                for sample in POLLED_SAMPLES:
+                    await client.emit(sample.event.slug, POLL_REQUEST, namespace=sample.namespace)
+                await asyncio.sleep(0.1)
+            if errors:
+                raise RuntimeError(f"Poller {index} received event_error: {errors!r}")
+        finally:
+            if client.connected:
+                await client.disconnect()
+
+    async def _valve_storm() -> None:
+        async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as storm_client:
+            step = 0
+            while not stop_load.is_set():
+                service, valve = valves[step % len(valves)]
+                path, payload = _command(service, valve, _option_value(valve, (OPEN_LABEL, CLOSE_LABEL)[step % 2])).post
+                response = await storm_client.post(path, json=payload)
+                replies.append((response.status_code, typed(response.json())))
+                step += 1
+                await asyncio.sleep(0.02)
+
+    async def _timed(client: httpx.AsyncClient, post: tuple[str, dict[str, Any]], latencies: list[float]) -> tuple[int, Any]:
+        started = time.perf_counter()
+        response = await client.post(post[0], json=post[1])
+        latencies.append((time.perf_counter() - started) * 1000.0)
+        return response.status_code, typed(response.json())
+
+    abort_latencies: list[float] = []
+    valve_latencies: list[float] = []
+    async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as client:
+        await client.post("/save/stop")
+        await client.post("/save/reset")
+        # Warm up SOME/IP SD discovery for the ABORT service and every valve service.
+        warmups = [ABORT.post] + [_command(service, valve, _option_value(valve, CLOSE_LABEL)).post for service, valve in valves]
+        for path, payload in warmups:
+            response = await client.post(path, json=payload)
+            replies.append((response.status_code, typed(response.json())))
+        csv_start = (await client.post("/save/start")).status_code
+        background = [asyncio.create_task(_poller(index)) for index in range(POLLER_COUNT)]
+        try:
+            await asyncio.wait_for(asyncio.gather(*(ready.wait() for ready in pollers_ready)), timeout=10.0)
+            background.append(asyncio.create_task(_valve_storm()))
+            await asyncio.sleep(0.25)
+            offset = stack.sim.log_offset()
+            for _ in range(LATENCY_SAMPLES):
+                replies.append(await _timed(client, ABORT.post, abort_latencies))
+                replies.append(await _timed(client, close_post, valve_latencies))
+        finally:
+            stop_load.set()
+            background_results = await asyncio.gather(*background, return_exceptions=True)
+            await client.post("/save/stop")
+        csv_rows = (await client.get("/save/status")).json()["row_count"]
+
+    deadline = time.monotonic() + 5.0
+    while (
+        manifest_helpers.ecu_calls(stack.sim.read_logs(start_offset=offset)).count(ABORT.call) < LATENCY_SAMPLES
+        and time.monotonic() < deadline
+    ):
+        await asyncio.sleep(0.05)
+    return {
+        "csv start status": csv_start,
+        "background errors": [repr(result) for result in background_results if isinstance(result, BaseException)],
+        "csv recorded rows": csv_rows > 0,
+        "every poller got replies": all(count > 0 for count in poller_replies),
+        "valve storm commands sent": len(replies) > len(warmups) + 2 * LATENCY_SAMPLES,
+        "rejected or failed replies": [reply for reply in replies if reply not in accepted],
+        "aborts the ECU logged": manifest_helpers.ecu_calls(stack.sim.read_logs(start_offset=offset)).count(ABORT.call),
+        "abort p95": _within_budget(abort_latencies),
+        "valve close p95": _within_budget(valve_latencies),
+    }
+
+
 class TestSafetyUnderLoadAndValidation:
     """ABORT latency under load, concurrent conflict arbitration, pyro safety, CORS, fuzzing, and auth."""
 
-    async def test_abort_and_valve_close_latency_under_load(
+    async def test_should_deliver_every_abort_within_the_latency_budget_when_the_backend_is_under_load(
         self, safety_live_stack: LiveSomeIpStack
     ) -> None:
-        """With 10 Hz CSV + 3x Socket.IO pollers + concurrent valve actuation traffic, ABORT p95 < 250ms."""
-        base_url = safety_live_stack.base_url
-        stop_load = asyncio.Event()
-        poller_ready_events = [asyncio.Event() for _ in range(3)]
-        poller_reply_counts = [0, 0, 0]
-        valve_storm_count = 0
-        sample_count = 25  # int(0.95 * 24) == 22, strictly distinct from max (index 24)
+        # given
+        valves = required(VALVES, VALVES_WHAT)
+        expected = {
+            "csv start status": 200,
+            "background errors": [],
+            "csv recorded rows": True,
+            "every poller got replies": True,
+            "valve storm commands sent": True,
+            "rejected or failed replies": [],
+            "aborts the ECU logged": LATENCY_SAMPLES,
+            "abort p95": WITHIN_BUDGET,
+            "valve close p95": WITHIN_BUDGET,
+        }
 
-        async def _sio_poller(idx: int) -> None:
-            client = socketio.AsyncClient(
-                reconnection=False, logger=False, engineio_logger=False
-            )
-            errors: list[Any] = []
+        # when
+        observed = await _abort_under_load(safety_live_stack, valves)
 
-            for ns in ("/engineservice", "/envapp", "/servoservice"):
-                def _make_err(ns_name: str):
-                    async def _on_err(payload: Any) -> None:
-                        errors.append((ns_name, payload))
-                    return _on_err
+        # then
+        assert observed == expected
 
-                client.on("event_error", _make_err(ns), namespace=ns)
-
-            @client.on("currentmode", namespace="/engineservice")
-            async def _on_mode(_payload: Any) -> None:
-                poller_reply_counts[idx] += 1
-
-            @client.on("newoxidizerpressevent", namespace="/envapp")
-            async def _on_press(_payload: Any) -> None:
-                poller_reply_counts[idx] += 1
-
-            @client.on("newoxidizermainvalveevent", namespace="/servoservice")
-            async def _on_valve(_payload: Any) -> None:
-                poller_reply_counts[idx] += 1
-
-            try:
-                await client.connect(
-                    base_url,
-                    namespaces=["/engineservice", "/envapp", "/servoservice"],
-                    transports=["websocket"],
-                )
-                poller_ready_events[idx].set()
-                while not stop_load.is_set():
-                    if errors:
-                        raise RuntimeError(f"Poller {idx} received event_error: {errors!r}")
-                    await client.emit(
-                        "currentmode", "Requesting event data", namespace="/engineservice"
-                    )
-                    await client.emit(
-                        "newoxidizerpressevent", "Requesting event data", namespace="/envapp"
-                    )
-                    await client.emit(
-                        "newoxidizermainvalveevent",
-                        "Requesting event data",
-                        namespace="/servoservice",
-                    )
-                    await asyncio.sleep(0.1)
-                if errors:
-                    raise RuntimeError(f"Poller {idx} received event_error: {errors!r}")
-            finally:
-                if client.connected:
-                    await client.disconnect()
-
-        async def _concurrent_valve_storm() -> int:
-            nonlocal valve_storm_count
-            async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as storm_client:
-                step = 0
-                while not stop_load.is_set():
-                    path, field, _, _ = ALL_7_VALVES[step % len(ALL_7_VALVES)]
-                    state = step % 2
-                    resp = await storm_client.post(path, json={field: state})
-                    _assert_strict_true_rpc(resp, f"Concurrent valve storm {path}={state}")
-                    valve_storm_count += 1
-                    step += 1
-                    await asyncio.sleep(0.02)
-            return valve_storm_count
-
-        async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as client:
-            # Ensure clean CSV state before load test
-            await client.post("/save/stop")
-            await client.post("/save/reset")
-
-            # Warm up SOME/IP SD discovery for EngineService, ServoService, and SecServoService
-            warm_abort = await client.post("/engineservice/setmode", json={"setmode": 64})
-            _assert_strict_true_rpc(warm_abort, "Warmup ABORT")
-            warm_servo = await client.post(
-                "/servoservice/setoxidizermainvalve",
-                json={"setoxidizermainvalve": 0},
-            )
-            _assert_strict_true_rpc(warm_servo, "Warmup ServoService")
-            warm_secservo = await client.post(
-                "/secservoservice/setetanolmainvalve",
-                json={"setetanolmainvalve": 0},
-            )
-            _assert_strict_true_rpc(warm_secservo, "Warmup SecServoService")
-
-            # Start 10 Hz CSV recording + 3x Socket.IO pollers + concurrent valve actuation traffic
-            assert (await client.post("/save/start")).status_code == 200
-            poll_tasks: list[asyncio.Task[None]] = []
-            valve_storm_task: asyncio.Task[int] | None = None
-            bg_results: list[Any] = []
-            abort_latencies_ms: list[float] = []
-            valve_latencies_ms: list[float] = []
-
-            try:
-                for i in range(3):
-                    poll_tasks.append(asyncio.create_task(_sio_poller(i)))
-                await asyncio.wait_for(
-                    asyncio.gather(*(ev.wait() for ev in poller_ready_events)),
-                    timeout=10.0,
-                )
-
-                valve_storm_task = asyncio.create_task(_concurrent_valve_storm())
-                await asyncio.sleep(0.25)  # Allow CSV, SIO pollers, and valve storm to engage
-
-                sim_offset = safety_live_stack.sim.log_offset()
-
-                for _ in range(sample_count):
-                    t0 = time.perf_counter()
-                    r_abort = await client.post("/engineservice/setmode", json={"setmode": 64})
-                    abort_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
-                    _assert_strict_true_rpc(r_abort, "ABORT under load")
-
-                    t1 = time.perf_counter()
-                    r_valve = await client.post(
-                        "/servoservice/setoxidizermainvalve",
-                        json={"setoxidizermainvalve": 0},
-                    )
-                    valve_latencies_ms.append((time.perf_counter() - t1) * 1000.0)
-                    _assert_strict_true_rpc(r_valve, "Valve close under load")
-            finally:
-                stop_load.set()
-                tasks_to_await: list[asyncio.Task[Any]] = list(poll_tasks)
-                if valve_storm_task is not None:
-                    tasks_to_await.append(valve_storm_task)
-                bg_results = list(await asyncio.gather(*tasks_to_await, return_exceptions=True))
-                await client.post("/save/stop")
-
-            # Verify zero background task failures (no swallowed exceptions!)
-            bg_errors = [res for res in bg_results if isinstance(res, BaseException)]
-            assert not bg_errors, f"Background load tasks failed: {bg_errors!r}"
-
-            # Verify all three background load generators actually ran
-            csv_status = (await client.get("/save/status")).json()
-            assert csv_status["row_count"] > 0, f"CSV recorded 0 rows during load test: {csv_status}"
-            assert all(count > 0 for count in poller_reply_counts), (
-                f"Expected replies on all 3 Socket.IO pollers, got {poller_reply_counts}"
-            )
-            assert valve_storm_count > 0, "Concurrent valve actuation traffic sent 0 commands"
-
-        # Verify EVERY SINGLE ABORT(64) RPC was logged in srp-simulations
-        abort_re = re.compile(r"\bEngineService\.SetMode\(64\) called from 127\.0\.0\.1")
-        deadline = time.monotonic() + 5.0
-        logged_aborts = 0
-        while time.monotonic() < deadline:
-            new_logs = safety_live_stack.sim.read_logs(start_offset=sim_offset)
-            logged_aborts = len(abort_re.findall(new_logs))
-            if logged_aborts >= sample_count:
-                break
-            assert safety_live_stack.sim.is_running, "Simulator exited during ABORT verification"
-            await asyncio.sleep(0.05)
-
-        assert logged_aborts == sample_count, (
-            f"Expected {sample_count} ABORT(64) calls in simulator logs, found {logged_aborts}"
-        )
-
-        # True p95 (index 22 of 25, distinct from max index 24)
-        abort_p95 = _p95(abort_latencies_ms)
-        valve_p95 = _p95(valve_latencies_ms)
-        assert abort_p95 < 250.0, (
-            f"ABORT p95 latency {abort_p95:.1f}ms exceeded 250ms budget: {abort_latencies_ms}"
-        )
-        assert valve_p95 < 250.0, (
-            f"Valve-close p95 latency {valve_p95:.1f}ms exceeded 250ms budget: {valve_latencies_ms}"
-        )
-
-    async def test_concurrent_conflicting_commands_do_not_500_or_hang(
+    async def test_should_deliver_every_command_once_when_conflicting_commands_arrive_at_the_same_time(
         self, safety_live_stack: LiveSomeIpStack
     ) -> None:
-        """Simultaneous conflicting commands (OPEN+CLOSE on valves, ARM+ABORT on Engine) stay healthy."""
-        sim_offset = safety_live_stack.sim.log_offset()
+        # given
+        valves = required(VALVES, VALVES_WHAT)[:2]
+        valve_race = [
+            _command(service, valve, _option_value(valve, label)) for service, valve in valves for label in (OPEN_LABEL, CLOSE_LABEL)
+        ]
+        mode_service, mode_method = max(required(BUTTONS_METHODS, "buttons method"), key=lambda pair: len(pair[1].options))
+        # Every option once, and the last one a second time.
+        mode_values = [option.value for option in mode_method.options] + [mode_method.options[-1].value]
+        mode_race = [_command(mode_service, mode_method, value) for value in mode_values]
+        health_check = [_command(mode_service, mode_method, mode_method.options[0].value)]
+        batches = [valve_race] * CONFLICT_ROUNDS + [mode_race, health_check]
+        expected = [_delivered(batch) for batch in batches]
 
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=15.0
-        ) as client:
-            # 1. Simultaneous OPEN (1) + CLOSE (0) on oxidizer & ethanol main valves (3 rounds)
-            for _ in range(3):
-                valve_resps = await asyncio.gather(
-                    client.post(
-                        "/servoservice/setoxidizermainvalve",
-                        json={"setoxidizermainvalve": 1},
-                    ),
-                    client.post(
-                        "/servoservice/setoxidizermainvalve",
-                        json={"setoxidizermainvalve": 0},
-                    ),
-                    client.post(
-                        "/secservoservice/setetanolmainvalve",
-                        json={"setetanolmainvalve": 1},
-                    ),
-                    client.post(
-                        "/secservoservice/setetanolmainvalve",
-                        json={"setetanolmainvalve": 0},
-                    ),
-                )
-                for resp in valve_resps:
-                    assert resp.status_code != 500, f"Server 500 under conflicting valve race: {resp.text}"
-                    _assert_strict_true_rpc(resp, "Conflicting valve command")
+        # when
+        observed = [await _send(safety_live_stack, batch) for batch in batches]
 
-            # 2. Simultaneous ARM (2) + ABORT (64) and LAUNCH (3) + ABORT (64) on EngineService
-            engine_resps = await asyncio.gather(
-                client.post("/engineservice/setmode", json={"setmode": 2}),
-                client.post("/engineservice/setmode", json={"setmode": 64}),
-                client.post("/engineservice/setmode", json={"setmode": 3}),
-                client.post("/engineservice/setmode", json={"setmode": 64}),
-            )
-            for resp in engine_resps:
-                assert resp.status_code != 500, f"Server 500 under conflicting engine race: {resp.text}"
-                _assert_strict_true_rpc(resp, "Conflicting engine command")
+        # then
+        assert observed == expected
 
-            # 3. Verify backend stays healthy right afterwards
-            status_resp = await client.get("/save/status")
-            assert status_resp.status_code == 200
-            disarm_resp = await client.post("/engineservice/setmode", json={"setmode": 1})
-            _assert_strict_true_rpc(disarm_resp, "Post-conflict DISARM health check")
+    async def test_should_deliver_every_open_and_close_when_every_valve_is_cycled_rapidly(self, safety_live_stack: LiveSomeIpStack) -> None:
+        # given
+        valves = required(VALVES, VALVES_WHAT)
+        commands = [
+            _command(service, valve, _option_value(valve, label))
+            for _cycle in range(RAPID_CYCLES)
+            for label in (OPEN_LABEL, CLOSE_LABEL)
+            for service, valve in valves
+        ]
+        expected = _delivered(commands)
 
-        # Verify simulator logged conflicting commands cleanly and is still running
-        await safety_live_stack.sim.await_log(
-            re.compile(r"\bEngineService\.SetMode\(1\) called from 127\.0\.0\.1"),
-            timeout=5.0,
-            start_offset=sim_offset,
-        )
-        new_logs = safety_live_stack.sim.read_logs(start_offset=sim_offset)
-        assert len(re.findall(r"\bEngineService\.SetMode\(64\) called from 127\.0\.0\.1", new_logs)) == 2
-        assert len(re.findall(r"\bEngineService\.SetMode\(2\) called from 127\.0\.0\.1", new_logs)) == 1
-        assert len(re.findall(r"\bEngineService\.SetMode\(3\) called from 127\.0\.0\.1", new_logs)) == 1
-        assert safety_live_stack.sim.is_running
-        assert safety_live_stack.backend.is_running
+        # when
+        observed = await _send(safety_live_stack, commands, at_once=False)
 
-    async def test_rapid_valve_actuation_sequence_all_7_valves(
-        self, safety_live_stack: LiveSomeIpStack
-    ) -> None:
-        """Cycle OPEN (1) / CLOSE (0) rapidly across all 7 valves with zero drops/errors."""
-        sim_offset = safety_live_stack.sim.log_offset()
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=15.0
-        ) as client:
-            for _cycle in range(2):
-                for state in (1, 0):
-                    for path, field, _svc, _meth in ALL_7_VALVES:
-                        resp = await client.post(path, json={field: state})
-                        _assert_strict_true_rpc(resp, f"Rapid actuation {path} state={state}")
-
-        # Verify every valve received 2x OPEN(1) and 2x CLOSE(0) in simulator logs
-        new_logs = safety_live_stack.sim.read_logs(start_offset=sim_offset)
-        for _path, _field, sim_svc, sim_meth in ALL_7_VALVES:
-            for state in (1, 0):
-                pat = re.compile(
-                    rf"\b{re.escape(sim_svc)}\.{re.escape(sim_meth)}\({state}\) called from 127\.0\.0\.1"
-                )
-                assert len(pat.findall(new_logs)) == 2, (
-                    f"Expected 2 simulator logs for {sim_svc}.{sim_meth}({state}), "
-                    f"found {len(pat.findall(new_logs))}"
-                )
+        # then
+        assert observed == expected
 
     @pytest.mark.parametrize(
-        "endpoint, field",
+        "service, method, body, error",
         [
-            ("/engineservice/setmode", "setmode"),
-            ("/servoservice/setoxidizermainvalve", "setoxidizermainvalve"),
+            pytest.param(service, method, body, error, id=f"{service.name}.{method.name}-{label}")
+            for service, method in INTEGER_INPUT_METHODS
+            for label, body, error in _bad_inputs(method)
         ],
     )
-    async def test_bad_input_fuzz_does_not_crash_server(
-        self,
-        safety_live_stack: LiveSomeIpStack,
-        endpoint: str,
-        field: str,
+    async def test_should_answer_422_with_the_reason_and_send_nothing_when_an_integer_input_is_malformed(
+        self, safety_live_stack: LiveSomeIpStack, service: ServiceSpec, method: MethodSpec, body: bytes, error: str
     ) -> None:
-        """Fuzzing invalid values/shapes returns non-200 errors with zero SOME/IP packets sent."""
-        bad_json_payloads: list[Any] = [
-            {field: -1},
-            {field: 256},
-            {field: 999999},
-            {field: "not_a_number"},
-            {},
-            {"wrong_key": 1},
-            {field: None},
-        ]
-        sim_offset = safety_live_stack.sim.log_offset()
+        # given
+        expected = (([_rejected(error)], []), True)
 
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=15.0
-        ) as client:
-            for payload in bad_json_payloads:
-                resp = await client.post(endpoint, json=payload)
-                assert resp.status_code != 200, (
-                    f"Bad payload {payload!r} to {endpoint} unexpectedly succeeded: {resp.text}"
-                )
+        # when
+        observed = await post_commands(safety_live_stack, [(method_path(service, method), body)], [])
 
-            # Explicitly test literal JSON `null` AND empty body (avoiding httpx json=None quirk)
-            null_resp = await client.post(
-                endpoint,
-                content=b"null",
-                headers={"Content-Type": "application/json"},
-            )
-            assert null_resp.status_code != 200, (
-                f"JSON null to {endpoint} unexpectedly succeeded: {null_resp.text}"
-            )
-            empty_resp = await client.post(endpoint, content=b"")
-            assert empty_resp.status_code != 200, (
-                f"Empty body to {endpoint} unexpectedly succeeded: {empty_resp.text}"
-            )
+        # then
+        assert (observed, safety_live_stack.backend.is_running) == expected
 
-            # Confirm ZERO SOME/IP RPCs were transmitted for any malformed input
-            fuzz_logs = safety_live_stack.sim.read_logs(start_offset=sim_offset)
-            assert "called from 127.0.0.1" not in fuzz_logs, (
-                f"Bad fuzz payload unexpectedly transmitted SOME/IP RPC!\n{fuzz_logs}"
-            )
-
-            # Verify server is still healthy and handles a valid RPC cleanly right afterwards
-            recovery = await client.post(endpoint, json={field: 1})
-            _assert_strict_true_rpc(recovery, f"Post-fuzz recovery {endpoint}")
-
-    async def test_domain_invalid_uint8_float_and_bool_coercion_characterization(
-        self, safety_live_stack: LiveSomeIpStack
+    @pytest.mark.parametrize("service, method", _method_params(BUTTONS_METHODS))
+    async def test_should_answer_422_with_the_options_and_send_nothing_when_a_value_is_not_an_option(
+        self, safety_live_stack: LiveSomeIpStack, service: ServiceSpec, method: MethodSpec
     ) -> None:
-        """Characterizes current unsafe coercion: 99, 1.5, True, False are coerced via int() and sent."""
-        cases: list[tuple[Any, str]] = [
-            (99, "99"),      # Domain-invalid uint8 mode (valid set is {1, 2, 3, 64})
-            (1.5, "1"),      # Float silently truncated via int(1.5) -> 1
-            (True, "1"),     # Bool silently coerced via int(True) -> 1
-            (False, "0"),    # Bool silently coerced via int(False) -> 0
-        ]
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=15.0
-        ) as client:
-            for raw_val, expected_wire_arg in cases:
-                offset = safety_live_stack.sim.log_offset()
-                resp = await client.post("/engineservice/setmode", json={"setmode": raw_val})
-                _assert_strict_true_rpc(resp, f"Characterization SetMode({raw_val!r})")
-                await safety_live_stack.sim.await_log(
-                    re.compile(
-                        rf"\bEngineService\.SetMode\({re.escape(expected_wire_arg)}\) called from 127\.0\.0\.1"
-                    ),
-                    timeout=5.0,
-                    start_offset=offset,
-                )
+        # given
+        value = _non_option_value(method)
+        allowed = [option.value for option in method.options]
+        expected = ([_rejected(f"{method.slug}: {value!r} is not one of the options {allowed}")], [])
+
+        # when
+        observed = await post_commands(safety_live_stack, [(method_path(service, method), method_payload(method, value))], [])
+
+        # then
+        assert observed == expected
 
     @pytest.mark.xfail(
         strict=True,
         raises=AssertionError,
-        reason="KNOWN VALIDATION BUG: domain-invalid uint8 (99), floats (1.5), and bools (True/False) are silently coerced and transmitted instead of HTTP 422",
+        reason="KNOWN SAFETY BUG: pyrotechnic commands fire on a single unauthenticated void {} POST with no auth or interlock",
     )
-    @pytest.mark.parametrize(
-        "endpoint, payload",
-        [
-            ("/engineservice/setmode", {"setmode": 99}),
-            ("/engineservice/setmode", {"setmode": 1.5}),
-            ("/engineservice/setmode", {"setmode": True}),
-            ("/engineservice/setmode", {"setmode": False}),
-            ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": 2}),
-            ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": 1.5}),
-            ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": True}),
-            ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": False}),
-        ],
-        ids=[
-            "engine-domain-invalid-99",
-            "engine-float-1.5",
-            "engine-bool-True",
-            "engine-bool-False",
-            "valve-domain-invalid-2",
-            "valve-float-1.5",
-            "valve-bool-True",
-            "valve-bool-False",
-        ],
-    )
-    async def test_domain_invalid_float_and_bool_inputs_should_return_422(
-        self,
-        safety_live_stack: LiveSomeIpStack,
-        endpoint: str,
-        payload: dict[str, Any],
+    @pytest.mark.parametrize("service, method", _method_params(PYRO_METHODS))
+    async def test_should_reject_and_send_nothing_when_a_pyrotechnic_command_arrives_without_auth_or_interlock(
+        self, safety_live_stack: LiveSomeIpStack, service: ServiceSpec, method: MethodSpec
     ) -> None:
-        """Target rewrite contract: domain-invalid uint8, floats, and bools must be rejected with HTTP 422."""
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=10.0
-        ) as client:
-            resp = await client.post(endpoint, json=payload, headers=_optional_auth_headers())
-        _fail_if_auth_blocked(resp, endpoint)
-        assert resp.status_code == 422
+        # given
+        expected = (True, [])
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN VALIDATION BUG: routers catch raw serialization/TypeError exceptions and return HTTP 500 instead of 422 Unprocessable Entity",
-    )
-    @pytest.mark.parametrize(
-        "endpoint, payload",
-        [
-            ("/engineservice/setmode", {"setmode": -1}),
-            ("/engineservice/setmode", {"setmode": 256}),
-            ("/engineservice/setmode", {"setmode": "not_a_number"}),
-            ("/engineservice/setmode", {}),
-            ("/engineservice/setmode", {"wrong_key": 1}),
-            ("/engineservice/setmode", {"setmode": None}),
-            ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": 999999}),
-        ],
-    )
-    async def test_bad_input_should_return_http_422(
-        self,
-        safety_live_stack: LiveSomeIpStack,
-        endpoint: str,
-        payload: dict[str, Any],
-    ) -> None:
-        """Target rewrite contract: invalid RPC payloads should be rejected with HTTP 422."""
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=10.0
-        ) as client:
-            resp = await client.post(endpoint, json=payload, headers=_optional_auth_headers())
-        _fail_if_auth_blocked(resp, endpoint)
-        assert resp.status_code == 422
+        # when
+        responses, calls = await post_commands(safety_live_stack, [(method_path(service, method), {})], [])
 
-    async def test_pyrotechnic_void_post_currently_actuates_without_auth_or_interlock(
+        # then
+        assert (responses[0][0] in INPUT_REJECTED, calls) == expected
+
+    async def test_should_not_allow_an_untrusted_origin_when_it_sends_a_cross_origin_command(
         self, safety_live_stack: LiveSomeIpStack
     ) -> None:
-        """Characterizes current behavior: single unauthenticated void {} fires Recovery & Primer."""
-        pyro_endpoints = [
-            ("/recoveryservice/openreefedparachute", "RecoveryService", "OpenReefedParachute"),
-            ("/recoveryservice/unreefeparachute", "RecoveryService", "UnreefeParachute"),
-            ("/primerservice/startprime", "PrimerService", "StartPrime"),
-        ]
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=15.0
-        ) as client:
-            for endpoint, sim_svc, sim_meth in pyro_endpoints:
-                offset = safety_live_stack.sim.log_offset()
-                resp = await client.post(endpoint, json={})
-                _assert_strict_true_rpc(resp, f"Pyro characterization {endpoint}")
-                pat = re.compile(
-                    rf"\b{re.escape(sim_svc)}\.{re.escape(sim_meth)}\(\) called from 127\.0\.0\.1"
-                )
-                await safety_live_stack.sim.await_log(pat, timeout=5.0, start_offset=offset)
-                new_logs = safety_live_stack.sim.read_logs(start_offset=offset)
-                assert len(pat.findall(new_logs)) == 1
+        # given
+        service, method = _methods()[0]
+        path = method_path(service, method)
+        expected = {"OPTIONS": True, "POST": True}
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN SAFETY BUG: pyrotechnic RecoveryService and PrimerService fire on a single unauthenticated void {} POST with no auth or interlock",
-    )
-    @pytest.mark.parametrize(
-        "endpoint, sim_service, sim_method",
-        [
-            ("/recoveryservice/openreefedparachute", "RecoveryService", "OpenReefedParachute"),
-            ("/recoveryservice/unreefeparachute", "RecoveryService", "UnreefeParachute"),
-            ("/primerservice/startprime", "PrimerService", "StartPrime"),
-        ],
-    )
-    async def test_pyrotechnic_endpoints_should_require_auth_or_interlock(
-        self,
-        safety_live_stack: LiveSomeIpStack,
-        endpoint: str,
-        sim_service: str,
-        sim_method: str,
-    ) -> None:
-        """Target rewrite contract: bare unauthenticated {} POST to pyro endpoints must be rejected."""
-        offset = safety_live_stack.sim.log_offset()
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=10.0
-        ) as client:
-            resp = await client.post(endpoint, json={})
-        assert resp.status_code in (400, 401, 403, 422), (
-            f"Bare unauthenticated void POST to pyrotechnic endpoint {endpoint} was not rejected: "
-            f"{resp.status_code} {resp.text}"
-        )
-        new_logs = safety_live_stack.sim.read_logs(start_offset=offset)
-        pat = re.compile(
-            rf"\b{re.escape(sim_service)}\.{re.escape(sim_method)}\(\) called from 127\.0\.0\.1"
-        )
-        assert len(pat.findall(new_logs)) == 0, (
-            f"Rejected pyrotechnic request {endpoint} still transmitted SOME/IP packet!"
-        )
-
-    async def test_cors_currently_reflects_arbitrary_origin_with_credentials(
-        self, safety_live_stack: LiveSomeIpStack
-    ) -> None:
-        """Characterizes current CORS misconfiguration: allow_origins=['*'] + allow_credentials=True."""
-        evil_origin = "https://evil.example"
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=10.0
-        ) as client:
+        # when
+        async with httpx.AsyncClient(base_url=safety_live_stack.base_url, timeout=10.0) as client:
             preflight = await client.options(
-                "/engineservice/setmode",
-                headers={
-                    "Origin": evil_origin,
-                    "Access-Control-Request-Method": "POST",
-                    "Access-Control-Request-Headers": "content-type",
-                },
+                path,
+                headers={"Origin": EVIL_ORIGIN, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"},
             )
-            post_resp = await client.post(
-                "/engineservice/setmode",
-                json={"setmode": 1},
-                headers={"Origin": evil_origin},
-            )
+            post = await client.post(path, json=method_payload(method, _valid_value(method)), headers={"Origin": EVIL_ORIGIN})
 
-        assert preflight.headers.get("access-control-allow-origin") == evil_origin
-        assert preflight.headers.get("access-control-allow-credentials") == "true"
-        assert post_resp.status_code == 200
-        assert post_resp.headers.get("access-control-allow-origin") == evil_origin
-        assert post_resp.headers.get("access-control-allow-credentials") == "true"
-
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN SECURITY BUG: CORSMiddleware combines allow_origins=['*'] with allow_credentials=True, reflecting arbitrary Origins",
-    )
-    async def test_cors_should_reject_evil_origin_for_cross_origin_actuation(
-        self, safety_live_stack: LiveSomeIpStack
-    ) -> None:
-        """Target rewrite contract: untrusted cross-origin OPTIONS/POST must not receive ACAO reflection."""
-        evil_origin = "https://evil.example"
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=10.0
-        ) as client:
-            preflight = await client.options(
-                "/engineservice/setmode",
-                headers={
-                    "Origin": evil_origin,
-                    "Access-Control-Request-Method": "POST",
-                    "Access-Control-Request-Headers": "content-type",
-                },
-            )
-            post_resp = await client.post(
-                "/engineservice/setmode",
-                json={"setmode": 1},
-                headers={"Origin": evil_origin},
-            )
-
-        for label, resp in (("OPTIONS", preflight), ("POST", post_resp)):
-            acao = resp.headers.get("access-control-allow-origin")
-            acac = resp.headers.get("access-control-allow-credentials")
-            assert acao != evil_origin, (
-                f"{label} reflected untrusted Origin {evil_origin!r} in Access-Control-Allow-Origin"
-            )
-            assert not (acao == "*" and acac == "true"), (
-                f"{label} paired wildcard Access-Control-Allow-Origin with allow_credentials=true"
-            )
-
-    async def test_unauthenticated_actuation_currently_succeeds(
-        self, safety_live_stack: LiveSomeIpStack
-    ) -> None:
-        """Characterizes current behavior: actuation endpoints accept unauthenticated requests."""
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=15.0
-        ) as client:
-            r_engine = await client.post("/engineservice/setmode", json={"setmode": 1})
-            r_primer = await client.post("/primerservice/startprime", json={})
-        _assert_strict_true_rpc(r_engine, "Unauth EngineService.SetMode")
-        _assert_strict_true_rpc(r_primer, "Unauth PrimerService.StartPrime")
+        # then
+        assert {label: _refuses_origin(response) for label, response in (("OPTIONS", preflight), ("POST", post))} == expected
 
     @pytest.mark.xfail(
         strict=True,
         raises=AssertionError,
         reason="KNOWN SECURITY BUG: safety-critical actuation and mutating endpoints lack server-side authentication",
     )
-    @pytest.mark.parametrize(
-        "endpoint, payload",
-        [
-            ("/engineservice/setmode", {"setmode": 3}),
-            ("/primerservice/startprime", {}),
-            ("/recoveryservice/openreefedparachute", {}),
-            ("/recoveryservice/unreefeparachute", {}),
-            ("/servoservice/setoxidizermainvalve", {"setoxidizermainvalve": 1}),
-            ("/secservoservice/setetanolmainvalve", {"setetanolmainvalve": 1}),
-            ("/mainservice/setmode", {"setmode": 2}),
-        ],
-    )
-    async def test_actuation_endpoints_should_require_auth(
-        self,
-        safety_live_stack: LiveSomeIpStack,
-        endpoint: str,
-        payload: dict[str, Any],
+    @pytest.mark.parametrize("service, method", _method_params(_methods()))
+    async def test_should_answer_401_or_403_when_a_command_arrives_without_auth(
+        self, safety_live_stack: LiveSomeIpStack, service: ServiceSpec, method: MethodSpec
     ) -> None:
-        """Target rewrite contract: unauthenticated actuation requests must return 401/403."""
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=10.0
-        ) as client:
-            resp = await client.post(endpoint, json=payload)
-        assert resp.status_code in (401, 403)
+        # given
+        expected = True
+
+        # when
+        async with httpx.AsyncClient(base_url=safety_live_stack.base_url, timeout=10.0) as client:
+            response = await client.post(method_path(service, method), json=method_payload(method, _valid_value(method)))
+
+        # then
+        assert (response.status_code in AUTH_REJECTED) == expected
 
     @pytest.mark.xfail(
         strict=True,
         raises=AssertionError,
         reason="KNOWN SECURITY BUG: destructive POST /save/reset permanently deletes data.csv without authentication",
     )
-    async def test_unauthenticated_destructive_save_reset_should_require_auth(
-        self, safety_live_stack: LiveSomeIpStack
-    ) -> None:
-        """Target rewrite contract: unauthenticated POST /save/reset must return 401/403 and preserve CSV."""
-        async with httpx.AsyncClient(
-            base_url=safety_live_stack.base_url, timeout=10.0
-        ) as client:
-            # Create a real CSV file first (using optional auth headers once rewrite adds auth)
-            start_resp = await client.post("/save/start", headers=_optional_auth_headers())
-            if start_resp.status_code != 200:
-                raise RuntimeError(f"Setup /save/start failed: {start_resp.status_code}")
+    async def test_should_refuse_and_keep_the_csv_when_a_reset_arrives_without_auth(self, safety_live_stack: LiveSomeIpStack) -> None:
+        # given
+        async with httpx.AsyncClient(base_url=safety_live_stack.base_url, timeout=10.0) as client:
+            await _record_a_csv(client, safety_live_stack)
+        expected = (True, True)
 
-            deadline = time.monotonic() + 5.0
-            csv_created = False
-            while time.monotonic() < deadline:
-                status_resp = await client.get("/save/status", headers=_optional_auth_headers())
-                if status_resp.status_code == 200 and status_resp.json().get("exists") is True:
-                    csv_created = True
-                    break
-                await asyncio.sleep(0.05)
-            if not csv_created:
-                raise RuntimeError(
-                    "Timed out waiting for GET /save/status exists=True before /save/reset auth test"
-                )
+        # when
+        async with httpx.AsyncClient(base_url=safety_live_stack.base_url, timeout=10.0) as client:
+            reset = await client.post("/save/reset")
 
-            stop_resp = await client.post("/save/stop", headers=_optional_auth_headers())
-            if stop_resp.status_code != 200:
-                raise RuntimeError(f"Setup /save/stop failed: {stop_resp.status_code}")
-            if not safety_live_stack.csv_path.is_file():
-                raise RuntimeError("Setup did not create data.csv before /save/reset auth test")
+        # then
+        assert (reset.status_code in AUTH_REJECTED, safety_live_stack.csv_path.is_file()) == expected
 
-            # Now issue an UNAUTHENTICATED destructive POST /save/reset
-            reset_resp = await client.post("/save/reset")
 
-        assert reset_resp.status_code in (401, 403), (
-            f"Unauthenticated POST /save/reset succeeded with {reset_resp.status_code}: {reset_resp.text}"
-        )
-        assert safety_live_stack.csv_path.is_file(), (
-            "Unauthenticated POST /save/reset deleted data.csv!"
-        )
+def _refuses_origin(response: httpx.Response) -> bool:
+    allowed_origin = response.headers.get("access-control-allow-origin")
+    with_credentials = response.headers.get("access-control-allow-credentials")
+    return allowed_origin != EVIL_ORIGIN and not (allowed_origin == "*" and with_credentials == "true")
+
+
+async def _record_a_csv(client: httpx.AsyncClient, stack: LiveSomeIpStack) -> None:
+    if (await client.post("/save/start")).status_code != 200:
+        raise RuntimeError("Setup /save/start failed")
+    deadline = time.monotonic() + 5.0
+    while not (await client.get("/save/status")).json().get("exists"):
+        if time.monotonic() > deadline:
+            raise RuntimeError("Timed out waiting for GET /save/status exists=True")
+        await asyncio.sleep(0.05)
+    if (await client.post("/save/stop")).status_code != 200 or not stack.csv_path.is_file():
+        raise RuntimeError("Setup did not create data.csv")
+
+
+def _offline_subject() -> tuple[Command, Command, ServiceSpec]:
+    """ABORT for an ECU that is offline, another option of the same method, and a valve service that stays online.
+
+    All three are named by the overlay, so these tests do not depend on which types the definition happens to use.
+    """
+    other_option = next(option for option in ABORT_METHOD_SPEC.options if option.label != ABORT_LABEL)
+    probe = _command(ABORT_SERVICE_SPEC, ABORT_METHOD_SPEC, other_option.value)
+    online = [service for service, _valve in required(VALVES, VALVES_WHAT) if service != ABORT_SERVICE_SPEC]
+    return ABORT, probe, required(online, "valve on a service other than the ABORT service")[0]
+
+
+def _not_found(service: ServiceSpec) -> tuple[int, Any]:
+    error = f"{service.name} (0x{service.id:04x}): ECU not found within {SERVICE_FIND_TIMEOUT_S}s, command not sent"
+    return 503, typed({"error": error, "sent": False})
+
+
+async def _post_until_accepted(base_url: str, command: Command) -> tuple[int, Any]:
+    """Repeat ``command`` (each refusal is a 503 that sent nothing) until the returning ECU accepts it."""
+    deadline = time.monotonic() + ECU_RETURN_TIMEOUT_S
+    async with httpx.AsyncClient(base_url=base_url, timeout=OFFLINE_CLIENT_TIMEOUT_S) as client:
+        while True:
+            response = await client.post(command.post[0], json=command.post[1])
+            if response.status_code != 503 or time.monotonic() > deadline:
+                return response.status_code, typed(response.json())
 
 
 @pytest.fixture(scope="class")
-def offline_engine_stack(
+def offline_ecu_stack(
     tmp_path_factory: pytest.TempPathFactory,
     srp_simulations_dir: Any,
 ) -> Iterator[LiveSomeIpStack]:
-    """Class-scoped stack offering ONLY EnvApp so EngineService is OFFLINE."""
-    work_dir = tmp_path_factory.mktemp("offline_engine_stack")
+    """Class-scoped stack offering only another service, so the ECU under test is OFFLINE."""
+    _abort, _probe, online_service = _offline_subject()
+    work_dir = tmp_path_factory.mktemp("offline_ecu_stack")
     with start_live_someip_stack(
-        scenario={"EnvApp": [{"event": "newTempEvent_1", "value": 200, "seconds_after_start": 0.2}]},
-        services=["EnvApp"],
+        scenario={},
+        services=[online_service.name],
         loop=True,
         work_dir=work_dir,
     ) as stack:
@@ -867,55 +523,44 @@ def offline_engine_stack(
 
 
 class TestOfflineEcuFaultInjection:
-    """Fault injection when EngineService ECU is completely offline (--services EnvApp)."""
+    """Fault injection when the ECU under test is completely offline."""
 
-    async def test_offline_ecu_should_fail_fast_with_503_not_sent(
-        self, offline_engine_stack: LiveSomeIpStack
+    async def test_should_answer_503_not_sent_within_the_find_timeout_when_the_ecu_is_offline(
+        self, offline_ecu_stack: LiveSomeIpStack
     ) -> None:
-        """Offline ECU RPC fails fast with HTTP 503 and reports that the command was not sent."""
-        async with httpx.AsyncClient(
-            base_url=offline_engine_stack.base_url, timeout=5.5
-        ) as client:
-            try:
-                resp = await client.post(
-                    "/engineservice/setmode",
-                    json={"setmode": 64},
-                    headers=_optional_auth_headers(),
-                )
-            except httpx.ReadTimeout:
-                assert False, "Offline ECU RPC hung past 5.5s instead of failing fast with 503/504"
-        _fail_if_auth_blocked(resp, "/engineservice/setmode")
-        assert resp.status_code == 503, resp.text
-        assert resp.json()["sent"] is False
+        # given
+        abort, _probe, _online_service = _offline_subject()
+        expected = _not_found(ABORT_SERVICE_SPEC)
+
+        # when
+        async with httpx.AsyncClient(base_url=offline_ecu_stack.base_url, timeout=OFFLINE_CLIENT_TIMEOUT_S) as client:
+            response = await client.post(abort.post[0], json=abort.post[1])
+
+        # then
+        assert (response.status_code, typed(response.json())) == expected
 
 
-async def test_command_for_offline_ecu_is_never_sent_when_ecu_returns(
+async def test_should_never_send_a_rejected_abort_when_the_offline_ecu_comes_back(
     sim_factory: Any,
     backend_factory: Any,
 ) -> None:
-    """An ABORT rejected while the ECU was offline must not fire later when the ECU comes back."""
-    env_only = sim_factory(
-        scenario={"EnvApp": [{"event": "newTempEvent_1", "value": 200, "seconds_after_start": 0.2}]},
-        services=["EnvApp"],
-    )
+    # given
+    abort, probe, online_service = _offline_subject()
+    online_only = sim_factory(scenario={}, services=[online_service.name])
     backend = backend_factory()
+    expected = (_not_found(ABORT_SERVICE_SPEC), probe.accepted, [probe.call])
 
+    # when
     async with httpx.AsyncClient(base_url=backend.base_url, timeout=10.0) as client:
-        resp = await client.post("/engineservice/setmode", json={"setmode": 64})
-    assert resp.status_code == 503, resp.text
-    assert resp.json()["sent"] is False
+        response = await client.post(abort.post[0], json=abort.post[1])
+    online_only.stop()
+    returning = sim_factory(scenario={}, services=[ABORT_SERVICE])
+    probe_reply = await _post_until_accepted(backend.base_url, probe)
+    # Long enough for any queued command to be flushed after the ECU was found.
+    await asyncio.sleep(ECU_RETURN_SETTLE_S)
 
-    env_only.stop()
-    engine = sim_factory(
-        scenario={"EngineService": [{"event": "CurrentMode", "value": 1, "seconds_after_start": 0.2}]},
-        services=["EngineService"],
-    )
-    # Long enough for SD to find the ECU (offers every 1s) and for any queued command to be flushed.
-    await _wait_for_engine_mode(backend.base_url, expected_mode=1)
-    await asyncio.sleep(2.0)
-
-    calls = [line for line in engine.read_logs().splitlines() if "EngineService.SetMode(" in line]
-    assert calls == [], f"Rejected command reached the ECU after it came back: {calls}"
+    # then
+    assert ((response.status_code, typed(response.json())), probe_reply, manifest_helpers.ecu_calls(returning.read_logs())) == expected
 
 
 @pytest.fixture(scope="class")
@@ -923,15 +568,12 @@ def disconnected_ecu_backend(
     tmp_path_factory: pytest.TempPathFactory,
     srp_simulations_dir: Any,
 ) -> Iterator[tuple[SrpBackendProcess, dict[str, Any]]]:
-    """Start live EngineService=2, verify receipt, stop simulator, wait > TTL (6s), yield state."""
+    """Start one live event, verify receipt, stop the simulator, wait > TTL (6s), yield the reply."""
+    sample = SAMPLES[0]
     work_dir = tmp_path_factory.mktemp("disconnected_ecu")
     sim = SrpSimulatorProcess(
-        scenario={
-            "EngineService": [
-                {"event": "CurrentMode", "value": 2, "seconds_after_start": 0.2},
-            ]
-        },
-        services=["EngineService"],
+        scenario=manifest_helpers.telemetry_scenario([sample]),
+        services=[sample.service.name],
         loop=True,
         log_dir=work_dir / "sim",
         sim_dir=srp_simulations_dir,
@@ -944,18 +586,14 @@ def disconnected_ecu_backend(
     sim.start()
     try:
         backend.start()
-        # Wait until EngineService.CurrentMode == 2 is received over UDP SOME/IP
-        live_payload = asyncio.run(_wait_for_engine_mode(backend.base_url, expected_mode=2))
-        assert live_payload["response"] == 2
+        asyncio.run(_wait_for_sample(backend.base_url, sample))
 
         # Kill the ECU simulator mid-run and wait past backend's SOME/IP SD TTL (5s -> wait 6s)
         sim.stop()
-        time.sleep(6.0)
+        time.sleep(STALE_WAIT_S)
 
-        post_disconnect_payload = asyncio.run(
-            _poll_once(backend.base_url, "/engineservice", "currentmode")
-        )
-        yield backend, post_disconnect_payload
+        replies = asyncio.run(poll_events(backend.base_url, [sample.key], accept=lambda _key, _payload: True, timeout=5.0))
+        yield backend, replies[sample.key]
     finally:
         stop_errors: list[Exception] = []
         for stopper in (backend.stop, sim.stop):
@@ -970,34 +608,79 @@ def disconnected_ecu_backend(
 class TestEcuDisconnectStaleTelemetry:
     """Mid-run ECU disconnect and stale telemetry detection beyond SOME/IP SD TTL."""
 
-    async def test_disconnected_ecu_currently_returns_stale_value_without_metadata(
+    async def test_should_clear_or_flag_the_value_when_the_ecu_has_been_gone_past_the_sd_ttl(
         self, disconnected_ecu_backend: tuple[SrpBackendProcess, dict[str, Any]]
     ) -> None:
-        """Characterizes current behavior: backend serves stale mode=2 with no freshness metadata."""
+        # given
         _backend, payload = disconnected_ecu_backend
-        assert payload == {"event_name": "currentmode", "response": 2}
-        for freshness_key in ("stale", "timestamp", "age_ms", "updated_at", "connected"):
-            assert freshness_key not in payload
+        expected = True
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="KNOWN SAFETY BUG: no stale-telemetry/disconnect detection",
-    )
-    async def test_disconnected_ecu_should_detect_stale_telemetry(
-        self, disconnected_ecu_backend: tuple[SrpBackendProcess, dict[str, Any]]
-    ) -> None:
-        """Target rewrite contract: past SD TTL, telemetry must clear or explicitly flag staleness."""
-        _backend, payload = disconnected_ecu_backend
-        has_staleness_flag = payload.get("stale") is True or payload.get("connected") is False
+        # when
+        flagged = payload.get("stale") is True or payload.get("connected") is False
         age_ms = payload.get("age_ms")
-        has_valid_stale_age = (
-            isinstance(age_ms, (int, float))
-            and not isinstance(age_ms, bool)
-            and age_ms >= 5000
-        )
-        cleared_value = payload.get("response") is None
-        assert has_staleness_flag or has_valid_stale_age or cleared_value, (
-            f"Backend served stale value {payload!r} 6s after ECU disconnect without "
-            "stale=True, connected=False, age_ms>=5000, or response=None"
-        )
+        aged = isinstance(age_ms, int | float) and not isinstance(age_ms, bool) and age_ms >= STALE_AGE_MS
+        cleared = payload.get("response") is None
+
+        # then
+        assert (flagged or aged or cleared) == expected
+
+
+@pytest.fixture(scope="class")
+def silent_ecu_reply(
+    tmp_path_factory: pytest.TempPathFactory,
+    srp_simulations_dir: Any,
+) -> Iterator[dict[str, Any]]:
+    """An ECU that sends one value of an event with a max age, then keeps offering over SD but publishes nothing.
+
+    The backend starts first and the value is sent SILENT_EVENT_DELAY_S after the simulator, so the backend has subscribed by then.
+    """
+    sample = manifest_helpers.first_sample(lambda candidate: candidate.event.max_age_ms is not None, "event with max_age_ms")
+    work_dir = tmp_path_factory.mktemp("silent_ecu")
+    sim = SrpSimulatorProcess(
+        scenario={sample.service.name: [{**sample.scenario_entry, "seconds_after_start": SILENT_EVENT_DELAY_S}]},
+        services=[sample.service.name],
+        loop=False,
+        log_dir=work_dir / "sim",
+        sim_dir=srp_simulations_dir,
+    )
+    backend = SrpBackendProcess(
+        csv_dir=work_dir / "csv",
+        log_dir=work_dir / "backend_logs",
+    )
+
+    backend.start()
+    try:
+        sim.start()
+        asyncio.run(_wait_for_sample(backend.base_url, sample))
+        time.sleep(STALE_WAIT_S)
+        if not sim.is_running:
+            raise RuntimeError("Simulator exited, so this would test a lost offer instead of a silent ECU")
+        replies = asyncio.run(poll_events(backend.base_url, [sample.key], accept=lambda _key, _payload: True, timeout=5.0))
+        yield replies[sample.key]
+    finally:
+        stop_errors: list[Exception] = []
+        for stopper in (backend.stop, sim.stop):
+            try:
+                stopper()
+            except Exception as exc:
+                stop_errors.append(exc)
+        if stop_errors:
+            raise stop_errors[0]
+
+
+class TestSilentEcuStaleTelemetry:
+    """An ECU whose SD keeps offering while its application stops publishing (hung task, dead sensor)."""
+
+    def test_should_clear_or_flag_the_value_when_an_event_is_silent_past_its_max_age(self, silent_ecu_reply: dict[str, Any]) -> None:
+        # given
+        payload = silent_ecu_reply
+        expected = True
+
+        # when
+        flagged = payload.get("stale") is True or payload.get("connected") is False
+        age_ms = payload.get("age_ms")
+        aged = isinstance(age_ms, int | float) and not isinstance(age_ms, bool) and age_ms >= STALE_AGE_MS
+        cleared = payload.get("response") is None
+
+        # then
+        assert (flagged or aged or cleared) == expected

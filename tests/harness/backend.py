@@ -132,8 +132,11 @@ class SrpBackendProcess:
         python_executable: str | Path | None = None,
         extra_env: dict[str, str] | None = None,
         startup_timeout: float = 20.0,
+        app_root: Path | None = None,
     ) -> None:
         self.host = host
+        # The backend imports api/, proxy/ and codegen/ and reads generated/system.json from this folder.
+        self.app_root = Path(app_root) if app_root is not None else REPO_ROOT
         self._explicit_port = port
         self.port: int | None = port
         self.interface_ip = interface_ip
@@ -376,7 +379,7 @@ class SrpBackendProcess:
         try:
             self._proc = subprocess.Popen(
                 cmd,
-                cwd=str(REPO_ROOT),
+                cwd=str(self.app_root),
                 stdout=log_fh,
                 stderr=subprocess.STDOUT,
                 env=env,

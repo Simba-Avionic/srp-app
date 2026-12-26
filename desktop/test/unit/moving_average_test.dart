@@ -82,5 +82,21 @@ void main() {
       // After 40 samples of 100.0, step response has fully settled at 100.0
       expect(ma.add(100.0), closeTo(100.0, 1e-9));
     });
+
+    test('should clear prior samples when reset is called', () {
+      // given
+      final ma = MovingAverage(40);
+      for (int i = 0; i < 40; i++) {
+        ma.add(50.0);
+      }
+      const expected = 0.0;
+
+      // when
+      ma.reset();
+      final afterReset = ma.add(0.0);
+
+      // then
+      expect(afterReset, closeTo(expected, 1e-9));
+    });
   });
 }

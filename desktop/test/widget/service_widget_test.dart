@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:desktop/data/system_model.dart';
 import 'package:desktop/widgets/event_widget.dart';
 import 'package:desktop/widgets/method_widget.dart';
 import 'package:desktop/widgets/service_widget.dart';
 
 import '../helpers/fake_event_service.dart';
+import '../helpers/model_fixtures.dart';
 import '../helpers/test_reset.dart';
 
 void main() {
@@ -24,31 +26,22 @@ void main() {
     resetAllAppTestState();
   });
 
-  const sampleMethods = [
-    {'name': 'SetOxidizerMainValve', 'id': 1, 'in_type': 'uint8'},
-    {'name': 'SetOxidizerVentValve', 'id': 3, 'in_type': 'uint8'},
-  ];
+  final sampleService = makeService(
+    name: 'TankService',
+    id: 600,
+    methods: [
+      makeButtonsMethod(name: 'SetLevel'),
+      makeMethod(name: 'SetGain'),
+      makeVoidMethod(name: 'Reset'),
+    ],
+    events: [makeEvent(name: 'levelEvent'), makeEvent(name: 'gainEvent')],
+  );
 
-  const sampleEvents = [
-    {'name': 'newOxidizerMainValveEvent', 'id': 32769},
-    {'name': 'newOxidizerVentValveEvent', 'id': 32770},
-  ];
-
-  Widget buildService({
-    required bool readOnly,
-    List<Map<String, dynamic>>? methods = sampleMethods,
-    List<Map<String, dynamic>>? events = sampleEvents,
-  }) {
+  Widget buildService(ServiceDef service, {required bool readOnly}) {
     return MaterialApp(
       home: Scaffold(
         body: SingleChildScrollView(
-          child: ServiceWidget(
-            serviceName: 'ServoService',
-            serviceId: 515,
-            readOnly: readOnly,
-            methods: methods,
-            events: events,
-          ),
+          child: ServiceWidget(service: service, readOnly: readOnly),
         ),
       ),
     );
@@ -56,81 +49,44 @@ void main() {
 
   group('ServiceWidget', () {
     testWidgets(
-        'readOnly: true hides MethodWidgets, connects EventWidgets to exact lowercased namespace/events, and disposes on unmount',
-        (tester) async {
-      await tester.pumpWidget(buildService(readOnly: true));
+      'read-only hides every method control, still connects every event, and disposes on unmount',
+      (tester) async {
+        await tester.pumpWidget(buildService(sampleService, readOnly: true));
 
-      expect(find.byKey(const Key('service-card-ServoService')), findsOneWidget);
-      expect(find.bySemanticsLabel('Service ServoService'), findsOneWidget);
-      expect(find.text('ServoService'), findsOneWidget);
-      expect(find.text('ID: 515'), findsOneWidget);
+        expect(find.byKey(const Key('service-card-TankService')), findsOneWidget);
+        expect(find.bySemanticsLabel('Service TankService'), findsOneWidget);
+        expect(find.text('ID: 600'), findsOneWidget);
 
-      expect(find.byType(MethodWidget), findsNothing);
-      expect(find.text('OPEN (1)'), findsNothing);
-      expect(find.byType(EventWidget), findsNWidgets(2));
-      expect(
-        find.byKey(const Key('event-ServoService-newOxidizerMainValveEvent')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const Key('event-ServoService-newOxidizerVentValveEvent')),
-        findsOneWidget,
-      );
+        expect(find.byType(MethodWidget), findsNothing);
+        expect(find.byType(TextButton), findsNothing);
+        expect(find.byType(TextField), findsNothing);
+        expect(find.byKey(const Key('event-TankService-levelEvent')), findsOneWidget);
+        expect(
+          createdServices.map((s) => (s.initializedNamespace, s.initializedEvent)).toList(),
+          [('tankservice', 'levelevent'), ('tankservice', 'gainevent')],
+        );
 
-      // Verify created FakeEventServices directly
-      expect(createdServices.length, 2);
-      expect(
-        createdServices.map((s) => s.initializedNamespace).toList(),
-        ['servoservice', 'servoservice'],
-      );
-      expect(
-        createdServices.map((s) => s.initializedEvent).toList(),
-        ['newoxidizermainvalveevent', 'newoxidizerventvalveevent'],
-      );
-      expect(createdServices.every((s) => s.connected), isTrue);
-      expect(createdServices.every((s) => !s.disposed), isTrue);
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        expect(createdServices.every((s) => s.disposed), isTrue);
+      },
+    );
 
-      // Unmount disposes all EventServices
-      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
-      expect(createdServices.every((s) => s.disposed), isTrue);
+    testWidgets('admin mode shows the control each method asks for', (tester) async {
+      await tester.pumpWidget(buildService(sampleService, readOnly: false));
+
+      expect(find.byType(MethodWidget), findsNWidgets(3));
+      expect(find.byKey(const Key('btn-TankService-SetLevel-low')), findsOneWidget);
+      expect(find.byKey(const Key('btn-TankService-SetLevel-send')), findsNothing);
+      expect(find.byKey(const Key('input-TankService-SetGain')), findsOneWidget);
+      expect(find.byKey(const Key('btn-TankService-SetGain-send')), findsOneWidget);
+      expect(find.byKey(const Key('input-TankService-Reset')), findsNothing);
+      expect(find.byKey(const Key('btn-TankService-Reset-send')), findsOneWidget);
     });
 
-    testWidgets('readOnly: false displays both MethodWidgets and EventWidgets',
-        (tester) async {
-      await tester.pumpWidget(buildService(readOnly: false));
+    testWidgets('a service without methods or events renders just its card', (tester) async {
+      await tester.pumpWidget(buildService(makeService(name: 'EmptyService'), readOnly: false));
 
-      expect(find.byKey(const Key('service-card-ServoService')), findsOneWidget);
-      expect(find.byType(MethodWidget), findsNWidgets(2));
-      expect(find.byType(EventWidget), findsNWidgets(2));
-      expect(createdServices.length, 2);
-      expect(
-        find.byKey(const Key('btn-ServoService-SetOxidizerMainValve-open')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const Key('btn-ServoService-SetOxidizerVentValve-close')),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('handles null/empty methods and null/empty events gracefully',
-        (tester) async {
-      await tester.pumpWidget(buildService(
-        readOnly: false,
-        methods: null,
-        events: const [],
-      ));
-
-      expect(find.byKey(const Key('service-card-ServoService')), findsOneWidget);
-      expect(find.byType(MethodWidget), findsNothing);
-      expect(find.byType(EventWidget), findsNothing);
-      expect(createdServices, isEmpty);
-
-      await tester.pumpWidget(buildService(
-        readOnly: false,
-        methods: const [],
-        events: null,
-      ));
+      expect(find.byKey(const Key('service-card-EmptyService')), findsOneWidget);
       expect(find.byType(MethodWidget), findsNothing);
       expect(find.byType(EventWidget), findsNothing);
     });

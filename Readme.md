@@ -1,259 +1,146 @@
-**Introduction**  
-Application based on SimBa software fork of this library [https://chrizog.github.io/someipy/](https://chrizog.github.io/someipy/) .   
-Allowing you to communicate with your ECUs via SOME/IP protocol. The application is designed to steer the engine and communicate with the computers of SimLE’s Orzeł 7 rocket. It is going to be used in the rocket’s static tests.
+# srp-app
 
-**Requirements:**
+Ground-station app for the computers of SimLE's Orzeł 7 rocket. It shows live readings from the ECUs, sends them commands (engine, valves, recovery, refuelling and so on) and records telemetry to CSV. It talks to the ECUs over SOME/IP, using a fork of [someipy](https://chrizog.github.io/someipy/).
 
-- Ubuntu  
-- Python 3.12  
-- Android Studio Dart and Flutter to make changes to the interface  
-- Adjusting local network as said in someipy library, remember to do accordingly with the desired state
+**The app is generated from the system definition.** There is no code per service: when the definition gets a new service, command or event, the app gets it too.
 
-*sudo ip addr add 224.224.224.245 dev lo autojoin*
+## How it works
 
-- If you want to run two application on the local machine: add another addresses to localhost interface  
-  sudo ip addr add 127.0.0.2/24 dev lo
+```
+ECUs  ──SOME/IP (UDP)──  proxy  ──  server  ──REST + Socket.IO──  user interface
+                        proxy/      api/                          desktop/
+```
 
+| Part | Folder | What it does |
+| --- | --- | --- |
+| Proxy | `proxy/` | Finds the ECUs with SOME/IP service discovery, calls their methods, receives their events and keeps the last value of each |
+| Server | `api/` | FastAPI app on port 5000, in the same process as the proxy. Commands come in over REST, events go out over Socket.IO, and it records the CSV |
+| User interface | `desktop/` | Flutter app, used in a browser or as a Linux desktop app. Anyone can watch; sending commands needs the admin password |
 
+All three read what exists from two generated files, and generic code does the rest:
 
+```
+system_definition/   the SOME/IP contract (git submodule)     ─┐                   ┌─ generated/system.json                    proxy, server
+                                                               ├─ make generate ───┤
+srp_app.json         labels, units, scaling, confirmations    ─┘                   └─ desktop/lib/generated/system.g.dart      user interface
+```
 
-**General Information**  
-Application is based on 3 layers each one is responsible for a different part of the communication allowing for robust data transmission.
+Never edit the generated files by hand. The Dart one is compiled into the user interface, so rebuild that after a change.
 
-### **1\. Proxy (Communicates with ECUs via SOME/IP):**
+## Get the code
 
-* **Role**: The Proxy interacts with the ECUs (Electronic Control Units) using the SOME/IP protocol. It sends requests and receives responses from ECUs over a network.  
-    
-* **Technology**: It communicates using **SOME/IP** (Scalable service-Oriented Middleware over IP) which is designed for automotive systems to allow distributed communication.  
-    
-* **Responsibilities**:  
-  * Handles the SOME/IP protocol specifics.  
-  * Interfaces with ECUs, making requests and handling responses.
+```bash
+git clone --recurse-submodules https://github.com/Simba-Avionic/srp-app.git
+```
 
-  ### **2\. Server (Bridge between Proxy and User Interface):**
+In an existing clone, run `git submodule sync && git submodule update --init`.
 
-* **Role**: The Server acts as an intermediary between the Proxy and the User Interface (UI), providing an abstraction layer for easier communication. It ensures that the UI can interact with the Proxy without needing to understand the details of the underlying SOME/IP protocol.  
-    
-* **Technology**: The Server exposes a set of REST APIs for communication and utilizes **Socket.IO** for event-driven communication.  
-    
-  * **REST API**: The Server exposes **RESTful APIs** to handle synchronous communication with the UI. These are used for calling SOME/IP methods  
-      
-  * **Socket.IO**: The Server uses **Socket.IO** for asynchronous event-driven communication. This is used for handling SOME/IP events.  
-      
-* **Responsibilities**:  
-  * Manages requests from the UI and forwards them to the Proxy using SOME/IP for method calls (via REST).  
-  * Manages events from the Proxy (via SOME/IP) and communicates them to the UI using Socket.IO.
+## Run with Docker
 
-### **3\. User Interface (UI):**
+```bash
+cp .env.example .env      # first time only, then edit it
+docker compose up --build -d
+```
 
-Created with Flutter and Dart.
+To use the published images instead of building them, run `docker compose pull && docker compose up -d`.
 
-* The UI communicates with the Server using REST APIs for method calls and Socket.IO for real-time event communication.  
-* It receives responses or events from the Server and presents them to the user.
+The user interface is at `http://<host IP>:8080` and the API at `http://<host IP>:5000`. The browser needs no internet access.
 
-**Parsing json files**  
-Application is designed to be auto generated on the base of JSON files. In order to achieve auto-generated result files go to `proxy/parsers` and generate desired files.
+| Setting in `.env` | Meaning |
+| --- | --- |
+| `INTERFACE_IP` | **The important one:** the IP address of this machine (for example the Raspberry Pi) in the ECUs' network |
+| `MULTICAST_GROUP` | SOME/IP service discovery multicast address; must match the ECUs |
+| `SD_PORT` | SOME/IP service discovery port |
+| `DESKTOP_PORT` | Port of the user interface |
+| `ADMIN_PASSWORD` | Password for admin mode; read when the container starts, so changing it needs no rebuild |
+| `CORS_ALLOWED_ORIGINS` | Only needed when the user interface is opened by host name instead of IP address, for example `http://rpi.local:8080` |
+| `LOG_LEVEL` | Log level of the proxy and server |
+| `CSV_DATA_DIR`, `LOGS_DIR` | Folders on the host for recordings and logs |
 
-### Dodawanie nowego serwisu (package)
+The proxy container uses `network_mode: host`, because SOME/IP needs UDP multicast on the physical network interface.
 
-Nowy „package” w tym projekcie to **nowy serwis SOME/IP** zdefiniowany w `system_definition/`. Na jego podstawie generowany jest kod backendu (proxy + API) i dane frontendu (Flutter).
+## Run without Docker
 
-#### Krok 1 — Definicja w `system_definition`
+You need Ubuntu, Python 3.12 and, to build the user interface, Flutter (the version CI uses is `FLUTTER_VERSION` in `.github/workflows/ci.yml`).
 
-Utwórz katalog z plikami JSON, wzorując się na istniejących serwisach, np. `system_definition/someip/engine_service/`.
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+sudo ip addr add 224.224.224.245 dev lo autojoin   # needed by someipy, again after each reboot
+```
 
-**`service.json`** — główna definicja serwisu:
+Set `INTERFACE_IP` in `proxy/app/config.json` to this machine's address in the ECUs' network. The same file holds `MULTICAST_GROUP`, `SD_PORT` and `CORS_ALLOWED_ORIGINS`; environment variables with those names override it. Then start one of these:
+
+| Command | Starts | Build first, in `desktop/` |
+| --- | --- | --- |
+| `make run-proxy` | Proxy and server only | |
+| `make run-all` | Proxy, server and the web interface in the system's nginx, at `http://localhost`. **It replaces everything in `/var/www/html`** | `flutter build web --release --no-web-resources-cdn` |
+| `make run-all-desktop` | Proxy, server and the Linux desktop app | `flutter build linux --release` |
+
+These builds look for the server at `http://localhost:5000`. For another address, add `--dart-define=BASE_URL=http://<address>:5000` to the build command.
+
+The proxy opens one UDP port per service on `INTERFACE_IP`, starting at 10319.
+
+### Who may send commands
+
+The server refuses (403) a command from a web page whose origin it doesn't know. A page passes if it was opened at the server's own IP address (or `localhost`) and port, or if its origin is listed in `CORS_ALLOWED_ORIGINS`. A host name always has to be listed. Requests without an `Origin` header, such as from curl or the desktop app, aren't checked.
+
+The admin password only protects the user interface. **The server itself doesn't ask for a login, so anyone who can reach it can send commands. Keep it on an isolated network.** The known gaps are listed in [docs/TESTING.md](docs/TESTING.md#4-known-gaps-xfail-tracker).
+
+## Change a service, command or event
+
+1. Change the definition in the [system_definition](https://github.com/Simba-Avionic/system_definition) repository, then move the submodule to it: `git -C system_definition pull origin master`.
+2. If needed, edit `srp_app.json`. It holds what the definition can't say: button labels and their values, confirmations, units, scaling and smoothing. Without an entry, a command gets a plain SEND button, text box or form.
+3. Run `make generate`, then `make check`.
+4. Commit the submodule, `srp_app.json` and the generated files together.
+
+For example, this gives a command two labelled buttons and makes another ask before sending:
 
 ```json
-{
-    "include": [],
-    "package": "srp.apps",
-    "someip": {
-        "EngineService": {
-            "service_id": 518,
-            "major_version": 1,
-            "minor_version": 0,
-            "methods": { ... },
-            "events": { ... }
-        }
-    }
+"FuelService": {
+  "methods": {
+    "Abort": {
+      "control": "buttons",
+      "options": [
+        {"label": "ABORT OXIDIZER", "value": 0},
+        {"label": "ABORT PFS", "value": 1}
+      ]
+    },
+    "StartRefueling": {"control": "form", "confirm": true}
+  }
 }
 ```
 
-| Pole | Co ustawić | Dlaczego |
-|------|------------|----------|
-| `package` | Namespace logiczny, np. `srp.apps`, `srp.env` | Grupuje definicje w systemie; musi być spójny z powiązanymi plikami `*_data_type.json` w tym samym obszarze (oxidizer EC, FC itd.) |
-| `someip.<NazwaSerwisu>` | Unikalna nazwa klasy serwisu, np. `EngineService` | Z niej powstają pliki `engineservice.py`, `engineservice_dataclass.py`, namespace API `/engineservice` |
-| `service_id` | ID z definicji ECU | Musi odpowiadać ID serwisu na docelowym komputerze — inaczej Service Discovery nie znajdzie ECU |
-| `methods` / `events` | ID, typy wejścia/wyjścia | Określają REST endpointy (`POST /serwis/metoda`) i eventy Socket.IO |
+**The values in `srp_app.json` are copied by hand.** Nothing notices if an ECU later gives a number a different meaning, so check them against the ECU's code.
 
-Jeśli serwis używa złożonych struktur danych, dodaj też plik `*_data_type.json` w tym samym katalogu (wzór: `sys_stat_data_type.json`).
+### What GitHub does for you
 
-#### Krok 2 — Generowanie kodu backendu
+- **A pull request in system_definition is tested against the whole app**, using that repository's `verify-srp-app.yaml` workflow (it starts working once that file is on system_definition's master). The app is generated from the changed definition and goes through all of this repository's CI.
+- **A pull request here that moves `system_definition` or changes `srp_app.json`** gets the regenerated files committed to it, unless it comes from a fork.
+- **To get the app for a definition without doing it by hand**, run Actions → Regenerate from system_definition. It pushes a branch and gives a link to open the pull request.
+- **An srp-app pull request can also be opened for every system_definition pull request.** That needs an access token, stored as the secret `SRP_APP_TOKEN` in system_definition.
 
-Uruchamiaj skrypty z aktywnym venv, z katalogu głównego projektu. **Przed uruchomieniem** ustaw ścieżkę do `system_definition/someip` w bloku `if __name__ == "__main__"` każdego parsera (domyślnie w repo mogą być stare ścieżki):
+Nothing is merged automatically, and no check is required before merging, so look at the CI result and at the diff of `generated/system.json` yourself. All the rules and the token setup are in [docs/codegen.md](docs/codegen.md).
 
-```python
-process_directory(Path(__file__).resolve().parent / "../../system_definition/someip")
-```
+## Recordings
 
-**1. Generating dataclasses** (`proxy/parsers/json_to_dataclass.py`):
-- generuje `proxy/app/dataclasses/<serwis>_dataclass.py` i `structs.py`
-- po generacji sprawdź importy i typy
+A recording is written to `data.csv` as it runs, in `desktop/data/csv/` (or `$SRP_CSV_DATA_DIR`; with Docker, `CSV_DATA_DIR` from `.env`). A new recording is added to the end of the file. If the columns have changed because the system changed, the old file is set aside and a new one is started.
 
-**2. Generating services** (`proxy/parsers/json_to_service_class.py`):
-- generuje `proxy/app/services/<serwis>.py` (manager SOME/IP)
-- **automatycznie inkrementuje `NEXT_PORT`** w `proxy/app/config.json` — każdy nowy serwis dostaje kolejny port UDP lokalny (10319, 10320, …)
-- po generacji zweryfikuj przypisany port w wygenerowanym pliku
-
-**3. Generating APIs** (`proxy/parsers/gen_api.py`):
-- dodaj import nowego `*Manager` do listy `manager_classes`
-- uruchom skrypt — generuje `api/<serwis>/router.py` i `api/<serwis>/socketio.py`
-
-#### Krok 3 — Podpięcie w `api/app.py`
-
-Dla każdego nowego serwisu:
-
-```python
-from api.<serwis>.router import router as <serwis>_router
-from api.<serwis>.socketio import register_<serwis>_socketio
-from proxy.app.services.<serwis> import initialize_<serwis>
-```
-
-Następnie:
-1. `app.include_router(<serwis>_router)` — tylko jeśli serwis ma metody (router)
-2. `register_<serwis>_socketio(sio)` — jeśli serwis ma eventy
-3. Dodaj `async def run_<serwis>(sd): await initialize_<serwis>(sd)`
-4. W `lifespan` dodaj `asyncio.create_task(run_<serwis>(sd_instance))` oraz obsługę `cancel` przy shutdown
-
-#### Krok 4 — Frontend (Flutter)
-
-1. W `desktop/lib/generate/generate_data.dart` ustaw ścieżkę do `system_definition/someip`
-2. Uruchom **sam plik** (`dart run desktop/lib/generate/generate_data.dart`), nie cały projekt
-3. Skopiuj wyjście z konsoli
-4. Wklej mapę serwisu do `desktop/lib/views/home.dart` i dodaj `ServiceWidget`:
-
-```dart
-ServiceWidget(
-  serviceName: engineService['serviceName'],
-  serviceId: engineService['serviceId'],
-  methods: engineService['methods'],
-  events: engineService['events'],
-),
-```
-
-Maksymalnie 2 widgety w rzędzie; między rzędami `SizedBox(height: 10)`.
-
-#### Krok 5 — Docker / nginx (jeśli używasz kontenerów)
-
-Po dodaniu serwisu z metodami lub eventami dopisz jego namespace (małymi literami) do regex w `desktop/nginx/nginx.conf.template`, np.:
-
-```
-location ~ ^/(engineservice|...|nowyserwis|save)(/.*)?$ {
-```
-
-Bez tego nginx nie przekieruje ruchu API/WebSocket do proxy i UI nie połączy się z nowym serwisem.
-
-#### Krok 6 — Weryfikacja
-
-- Uruchom backend i sprawdź logi w `logs/`
-- Dla testów lokalnych bez ECU: `proxy/app/testing/` (dostępne mocki engine i env)
-- Pamiętaj: **brak walidacji typów** na wejściu metod — podawaj poprawne typy zgodnie z `service.json`
-
----
-
-**Adjusting server**
-
-- Create virtual environment in srp-app directory, activate it and install requirements.txt
-
-### Konfiguracja sieci i proxy
-
-Proxy komunikuje się z ECU wyłącznie przez **UDP** (multicast Service Discovery + unicast metody/eventy). Konfiguracja steruje tym, na jakim interfejsie i adresach nasłuchuje proces Pythona.
-
-#### Uruchomienie lokalne (bez Dockera)
-
-Edytuj `proxy/app/config.json`:
-
-| Parametr | Przykład | Co robi | Dlaczego to ustawić |
-|----------|----------|---------|---------------------|
-| `MULTICAST_GROUP` | `224.224.224.245` | Adres multicast SOME/IP SD | Musi być zgodny z siecią ECU i biblioteką someipy |
-| `INTERFACE_IP` | `192.168.10.49` | IP interfejsu, na którym proxy binduje porty UDP (10319–10335) | **Najważniejszy parametr** — ustaw IP maszyny (np. RPi) w sieci, w której siedzą ECU |
-| `INTERFACE_IP_FINAL` | `10.101.0.1` | Zarezerwowane na przyszłość | Obecnie nieużywane w kodzie, można zostawić domyślne |
-| `SD_PORT` | `30490` | Port Service Discovery | Standardowy port SOME/IP SD |
-| `NEXT_PORT` | `10260` | Licznik portów dla generatora serwisów | Inkrementowany automatycznie przez `json_to_service_class.py`; ręczna zmiana potrzebna tylko przy konfliktach portów |
-
-**Przed startem** na hoście (wymagane przez someipy):
+## Test
 
 ```bash
-sudo ip addr add 224.224.224.245 dev lo autojoin
+.venv/bin/pip install -r requirements-dev.txt
+make check       # generated files, lint, types and unit tests
+make test-all    # unit, Flutter, SOME/IP integration and browser tests
 ```
 
-Dla testów dwóch instancji na jednej maszynie:
+The integration and browser tests need some one-time setup, described in [docs/TESTING.md](docs/TESTING.md).
 
-```bash
-sudo ip addr add 127.0.0.2/24 dev lo
-```
+## Release
 
-#### Uruchomienie przez Docker
+Pushing a tag such as `v1.2.3` runs the full CI and, only if it passes, publishes the Docker images.
 
-Obrazy są wpisane na sztywno w `docker-compose.yml` (`ghcr.io/simba-avionic/srp-app-*:latest`). W `.env` ustaw tylko to, co zależy od maszyny:
+## More documentation
 
-```bash
-cp .env.example .env
-docker compose up --build -d
-```
-
-Pobranie gotowych obrazów z GHCR (bez lokalnego buildu):
-
-```bash
-docker compose pull && docker compose up -d
-```
-
-| Parametr w `.env` | Opis |
-|-------------------|------|
-| `INTERFACE_IP` | IP RPi w LAN ECU (proxy w `network_mode: host`) |
-| `MULTICAST_GROUP` | Adres multicast SOME/IP SD |
-| `SD_PORT` | Port Service Discovery |
-| `DESKTOP_PORT` | Port nginx z UI |
-| `ADMIN_PASSWORD` | Hasło trybu administratora |
-
-**Dlaczego proxy ma `network_mode: host`?**  
-SOME/IP wymaga UDP multicast na fizycznym interfejsie. Kontener desktop proxuje API do `host.docker.internal:5000`.
-
-- Verify server and desktop app are communicating via the same address (lokalnie: `localhost:5000`; Docker: UI na porcie 8080, API proxowane przez nginx)
-
-**Running application**
-
-#### Lokalnie (Makefile)
-
-```bash
-# Backend + web przez nginx systemowy
-make run-all
-
-# Backend + natywna aplikacja Linux
-make run-all-desktop
-
-# Tylko backend (API na :5000)
-make run-proxy
-```
-
-#### Docker
-
-```bash
-cp .env.example .env   # pierwszy raz
-docker compose up --build -d
-```
-
-- **UI:** `http://<IP-hosta>:8080`
-- **API bezpośrednio:** `http://<IP-hosta>:5000`
-
-Aplikacja web w kontenerze łączy się z API przez nginx (ten sam origin). Przy developmencie poza Dockerem domyślny adres API to `http://localhost:5000` (`desktop/lib/services/base.dart`).
-
-
-**Additional informations:**  
-Saved data is in desktop/data/csv/data.csv . Verify it is saving correctly, as saving is done as a background task with yield so data shall appear already while saving.
-
-To perform testing go to app/testing. Only tests for engine and env are added. Run server, test files and desktop. 
-
-Remember there is no type checking for method’s input so pay attention.
-
+- [docs/codegen.md](docs/codegen.md): the generator, `srp_app.json`, the REST and Socket.IO interfaces, the CSV format and CI
+- [docs/TESTING.md](docs/TESTING.md): the test suites, their setup and the known gaps

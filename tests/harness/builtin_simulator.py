@@ -85,26 +85,49 @@ def load_definitions(root: Path) -> tuple[list[tuple[str, dict[str, Any]]], dict
 
 
 class Codec:
+    """Little-endian, fields back to back; a struct field ``[primitive, n]`` is n elements with no length field."""
+
     def __init__(self, structs: dict[str, Any]) -> None:
         self.structs = {
-            name: {field: _short(ftype) for field, ftype in fields.items()}
+            name: {field: _field_type(ftype) for field, ftype in fields.items()}
             for name, fields in structs.items()
         }
 
-    def _layout(self, type_name: str) -> tuple[dict[str, str] | None, struct.Struct]:
+    def _layout(self, type_name: str) -> tuple[dict[str, tuple[str, int | None]] | None, struct.Struct]:
         fields = self.structs.get(type_name)
-        types = list(fields.values()) if fields else [] if type_name == "void" else [type_name]
-        return fields, struct.Struct("<" + "".join(FORMATS[t] for t in types))
+        types = list(fields.values()) if fields else [] if type_name == "void" else [(type_name, None)]
+        formats = (FORMATS[t] if n is None else f"{n}{FORMATS[t]}" for t, n in types)
+        return fields, struct.Struct("<" + "".join(formats))
+
+    def zero(self, type_name: str) -> Any:
+        fields = self.structs.get(type_name)
+        if fields:
+            return {f: 0 if n is None else [0] * n for f, (_, n) in fields.items()}
+        return type_name == "bool" or 0
 
     def encode(self, type_name: str, value: Any) -> bytes:
         fields, layout = self._layout(type_name)
-        values = [value[f] for f in fields] if fields else [] if type_name == "void" else [value]
-        return layout.pack(*(CASTS.get(fmt, int)(v) for fmt, v in zip(layout.format[1:], values)))
+        if not fields:
+            values = [] if type_name == "void" else [CASTS.get(FORMATS[type_name], int)(value)]
+            return layout.pack(*values)
+        flat: list[Any] = []
+        for f, (t, n) in fields.items():
+            cast = CASTS.get(FORMATS[t], int)
+            flat.extend(cast(v) for v in value[f]) if n is not None else flat.append(cast(value[f]))
+        return layout.pack(*flat)
 
     def decode(self, type_name: str, payload: bytes) -> Any:
         fields, layout = self._layout(type_name)
-        values = layout.unpack_from(payload)
-        return dict(zip(fields, values)) if fields else values[0] if values else None
+        values = iter(layout.unpack_from(payload))
+        if not fields:
+            return next(values, None)
+        return {f: next(values) if n is None else [next(values) for _ in range(n)] for f, (_, n) in fields.items()}
+
+
+def _field_type(ftype: Any) -> tuple[str, int | None]:
+    if isinstance(ftype, list):
+        return _short(ftype[0]), int(ftype[1])
+    return _short(ftype), None
 
 
 def _payload_type(entry: dict[str, Any], direction: str) -> str:
@@ -204,10 +227,9 @@ class Board:
                 result.return_code = ReturnCode.E_MALFORMED_MESSAGE
                 return result
             argument = "" if value is None else value
+            logger.info(f"{self.name}.{method} payload {payload.hex()}")
             logger.info(f"{self.name}.{method}({argument}) called from {address[0]}")
-            fields = self.codec.structs.get(out_type)
-            reply: Any = dict.fromkeys(fields, 0) if fields else out_type == "bool" or 0
-            result.payload = self.codec.encode(out_type, reply)
+            result.payload = self.codec.encode(out_type, self.codec.zero(out_type))
             return result
 
         return handle

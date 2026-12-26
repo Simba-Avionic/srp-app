@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:desktop/data/services_config.dart';
+import 'package:desktop/data/system_model.dart';
+import 'package:desktop/generated/system.g.dart';
 import 'package:desktop/main.dart';
 import 'package:desktop/services/admin_session.dart';
 import 'package:desktop/services/method_service.dart';
@@ -17,6 +18,10 @@ import 'helpers/test_reset.dart';
 
 void main() {
   final fakeEventServices = <FakeEventService>[];
+  final eventCount = serviceDefinitions.fold<int>(
+    0,
+    (count, service) => count + service.events.length,
+  );
 
   void setDesktopViewport(WidgetTester tester) {
     tester.view.physicalSize = const Size(1440, 900);
@@ -56,18 +61,17 @@ void main() {
   });
 
   testWidgets(
-    'MyApp renders all 8 service cards and disposes all 26 EventService sockets across / -> /admin -> cancel -> /admin -> login -> logout with zero route-stack leaks',
+    'MyApp renders every service card and disposes every EventService socket across / -> /admin -> cancel -> /admin -> login -> logout with zero route-stack leaks',
     (WidgetTester tester) async {
       setDesktopViewport(tester);
 
       await tester.pumpWidget(const MyApp());
       await tester.pumpAndSettle();
 
-      // 1. Boots in Spectator mode with all 8 service cards and 26 active sockets
+      // 1. Boots in Spectator mode with every service card and one active socket per event
       expect(find.text('SRP-APP (Podgląd)'), findsOneWidget);
-      expect(serviceDefinitions.length, 8);
       for (final svc in serviceDefinitions) {
-        final name = svc['serviceName'] as String;
+        final name = svc.name;
         expect(
           find.byKey(Key('service-card-$name')),
           findsOneWidget,
@@ -75,7 +79,7 @@ void main() {
         );
       }
 
-      expect(fakeEventServices.length, 26);
+      expect(fakeEventServices.length, eventCount);
       expect(fakeEventServices.every((s) => s.connected), isTrue);
       expect(fakeEventServices.every((s) => !s.disposed), isTrue);
       expect(
@@ -86,7 +90,7 @@ void main() {
       final initialSpectatorSockets =
           List<FakeEventService>.from(fakeEventServices);
 
-      // 2. Navigate to /admin -> all 26 Spectator sockets MUST be disposed & route stack cleared
+      // 2. Navigate to /admin -> all Spectator sockets MUST be disposed & route stack cleared
       await tester.tap(find.byKey(const Key('auth-toggle-button')));
       await tester.pumpAndSettle();
 
@@ -99,24 +103,24 @@ void main() {
         isFalse,
       );
 
-      // 3. Cancel back to / -> 26 fresh Spectator sockets created, previous 26 remain disposed
+      // 3. Cancel back to / -> fresh Spectator sockets created, previous ones remain disposed
       await tester.tap(find.byKey(const Key('admin-back-to-spectator')));
       await tester.pumpAndSettle();
 
       expect(find.text('SRP-APP (Podgląd)'), findsOneWidget);
-      expect(fakeEventServices.length, 52);
+      expect(fakeEventServices.length, eventCount * 2);
       expect(initialSpectatorSockets.every((s) => s.disposed), isTrue);
-      final resumedSpectatorSockets = fakeEventServices.sublist(26);
-      expect(resumedSpectatorSockets.length, 26);
+      final resumedSpectatorSockets = fakeEventServices.sublist(eventCount);
+      expect(resumedSpectatorSockets.length, eventCount);
       expect(resumedSpectatorSockets.every((s) => s.connected), isTrue);
       expect(resumedSpectatorSockets.every((s) => !s.disposed), isTrue);
-      expect(fakeEventServices.where((s) => !s.disposed).length, 26);
+      expect(fakeEventServices.where((s) => !s.disposed).length, eventCount);
       expect(
         Navigator.of(tester.element(find.byType(AppShell))).canPop(),
         isFalse,
       );
 
-      // 4. Navigate to /admin again -> second batch of 26 Spectator sockets disposed
+      // 4. Navigate to /admin again -> second batch of Spectator sockets disposed
       await tester.tap(find.byKey(const Key('auth-toggle-button')));
       await tester.pumpAndSettle();
 
@@ -128,7 +132,7 @@ void main() {
         isFalse,
       );
 
-      // 5. Authenticate into Admin -> all previous Spectator sockets disposed, exactly 26 active Admin sockets
+      // 5. Authenticate into Admin -> all previous Spectator sockets disposed, one active Admin socket per event
       await tester.enterText(
         find.byKey(const Key('admin-password-input')),
         'srp-admin',
@@ -139,30 +143,35 @@ void main() {
       expect(AdminSession.isAuthenticated, isTrue);
       expect(find.text('SRP-APP (Admin)'), findsOneWidget);
       expect(find.byKey(const Key('csv-recording-fab')), findsOneWidget);
+      for (final service in serviceDefinitions) {
+        for (final method in service.methods) {
+          final suffixes = method.control == MethodControl.buttons
+              ? method.options.map((option) => option.keySuffix)
+              : ['send'];
+          for (final suffix in suffixes) {
+            expect(
+              find.byKey(Key('btn-${service.name}-${method.name}-$suffix')),
+              findsOneWidget,
+            );
+          }
+        }
+      }
+      expect(fakeEventServices.length, eventCount * 3);
       expect(
-        find.byKey(const Key('btn-EngineService-SetMode-disarm')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const Key('btn-ServoService-SetOxidizerMainValve-open')),
-        findsOneWidget,
-      );
-      expect(fakeEventServices.length, 78);
-      expect(
-        fakeEventServices.sublist(0, 52).every((s) => s.disposed),
+        fakeEventServices.sublist(0, eventCount * 2).every((s) => s.disposed),
         isTrue,
       );
-      final adminSockets = fakeEventServices.sublist(52);
-      expect(adminSockets.length, 26);
+      final adminSockets = fakeEventServices.sublist(eventCount * 2);
+      expect(adminSockets.length, eventCount);
       expect(adminSockets.every((s) => s.connected), isTrue);
       expect(adminSockets.every((s) => !s.disposed), isTrue);
-      expect(fakeEventServices.where((s) => !s.disposed).length, 26);
+      expect(fakeEventServices.where((s) => !s.disposed).length, eventCount);
       expect(
         Navigator.of(tester.element(find.byType(AppShell))).canPop(),
         isFalse,
       );
 
-      // 6. Log out -> all 26 Admin sockets disposed, 26 fresh Spectator sockets active, !canPop()
+      // 6. Log out -> all Admin sockets disposed, fresh Spectator sockets active, !canPop()
       await tester.tap(find.byKey(const Key('auth-toggle-button')));
       await tester.pumpAndSettle();
 
@@ -171,15 +180,15 @@ void main() {
       expect(find.byKey(const Key('csv-recording-fab')), findsNothing);
       expect(adminSockets.every((s) => s.disposed), isTrue);
       expect(
-        fakeEventServices.sublist(0, 78).every((s) => s.disposed),
+        fakeEventServices.sublist(0, eventCount * 3).every((s) => s.disposed),
         isTrue,
       );
-      expect(fakeEventServices.length, 104);
-      final postLogoutSpectatorSockets = fakeEventServices.sublist(78);
-      expect(postLogoutSpectatorSockets.length, 26);
+      expect(fakeEventServices.length, eventCount * 4);
+      final postLogoutSpectatorSockets = fakeEventServices.sublist(eventCount * 3);
+      expect(postLogoutSpectatorSockets.length, eventCount);
       expect(postLogoutSpectatorSockets.every((s) => s.connected), isTrue);
       expect(postLogoutSpectatorSockets.every((s) => !s.disposed), isTrue);
-      expect(fakeEventServices.where((s) => !s.disposed).length, 26);
+      expect(fakeEventServices.where((s) => !s.disposed).length, eventCount);
       expect(
         Navigator.of(tester.element(find.byType(AppShell))).canPop(),
         isFalse,
@@ -205,7 +214,7 @@ void main() {
         isFalse,
       );
 
-      // Logging in boots exactly 26 Admin sockets with a clean single-route stack
+      // Logging in boots one Admin socket per event with a clean single-route stack
       await tester.enterText(
         find.byKey(const Key('admin-password-input')),
         'srp-admin',
@@ -215,7 +224,7 @@ void main() {
 
       expect(AdminSession.isAuthenticated, isTrue);
       expect(find.text('SRP-APP (Admin)'), findsOneWidget);
-      expect(fakeEventServices.length, 26);
+      expect(fakeEventServices.length, eventCount);
       expect(fakeEventServices.every((s) => s.connected), isTrue);
       expect(fakeEventServices.every((s) => !s.disposed), isTrue);
       expect(

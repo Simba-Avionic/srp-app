@@ -1,6 +1,6 @@
 # SRP-App Testing Playbook
 
-Ground-station verification guide for **SimLE Orzeł 7 (`srp-app`)** — covering the Python SOME/IP proxy, FastAPI REST & Socket.IO server, CSV flight-data logger, Flutter Desktop/Web UI, and Nginx/Docker deployment.
+Ground-station verification guide for **SimLE Orzeł 7 (`srp-app`)**: the code generator, the generic Python SOME/IP proxy, the FastAPI REST & Socket.IO server, the CSV flight-data logger, the Flutter Desktop/Web UI, and the Nginx/Docker deployment. What the app should do is specified in [codegen.md](codegen.md).
 
 ---
 
@@ -11,7 +11,7 @@ Ground-station verification guide for **SimLE Orzeł 7 (`srp-app`)** — coverin
                         /  \
                        /    \      Layer 5: Nginx & Docker Validation
                       / Nginx\     desktop/docker-entrypoint.sh, config.json escaping,
-                     /--------\    nginx -t inside nginx:1.27-alpine, reverse-proxy routes
+                     /--------\    nginx -t inside nginx:alpine, reverse-proxy routes
                     /          \
                    /  Playwright\  Layer 4: Full-Stack Web E2E (tests/e2e_web)
                   /  Chromium E2E\ Flutter Web + FastAPI/Socket.IO + real srp-simulations
@@ -19,13 +19,13 @@ Ground-station verification guide for **SimLE Orzeł 7 (`srp-app`)** — coverin
                 /   Flutter Unit & \ Layer 3: Frontend Verification (desktop/test)
                /    Widget Tests    \ flutter analyze, widget rendering, formatting, auth
               /----------------------\
-             / 17-Service SOME/IP     \ Layer 2: Backend Integration & Safety (tests/integration)
-            /  Integration, CSV &      \ Real UDP multicast SD + srp-simulations, all 17 services,
-           /   Failure-Mode Suite       \ REST RPC, Socket.IO, CSV durability, safety & interlocks
+             / Live SOME/IP           \ Layer 2: Backend Integration & Safety
+            /  Integration, CSV &      \ (tests/integration) real UDP multicast SD,
+           /   Failure-Mode Suite       \ REST RPC, Socket.IO, CSV durability
           /------------------------------\
-         /   Python Unit & Wire-Contract  \ Layer 1: Fast Isolated Unit Tests (tests/unit)
-        /    Serialization / Schema Drift  \ SOME/IP structs, sensor scaling, api/common,
-       /____________________________________\ system_definition JSON contract checks
+         /   Python Unit Tests            \ Layer 1: Fast Isolated Unit Tests (tests/unit)
+        /    Codegen Rules & Codec         \ definition and overlay rules, manifest, codec,
+       /____________________________________\ generated files vs. system_definition
 ```
 
 ### Pytest Markers (`pyproject.toml`)
@@ -34,10 +34,10 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
 
 | Marker | Scope | Requires live UDP / simulator? |
 |--------|-------|-------------------------------|
-| `unit` | Isolated unit tests, wire serialization, scaling math, `system_definition` contract (`tests/unit`) | No |
+| `unit` | Codegen rules, manifest, codec, settings, generated files vs. `system_definition` (`tests/unit`) | No |
 | `integration` | Backend integration tests (`tests/integration`: live SOME/IP suites + Nginx/entrypoint checks) | Yes (except `nginx`) |
 | `someip` | Live SOME/IP Service Discovery, event subscriptions, and RPC method calls | Yes |
-| `safety` | Timeouts, auth, ECU disconnect, malformed inputs, failure modes (`tests/integration/test_safety_and_failure_modes.py`) | Yes |
+| `safety` | Timeouts, auth, ECU disconnect and stop offers, malformed inputs, failure modes (`tests/integration/test_safety_and_failure_modes.py`, `tests/integration/test_ecu_stop_offer_someip.py`) | Yes |
 | `csv` | `/save/*` lifecycle, column schema, crash durability, restart behavior (`tests/integration/test_csv_durability.py`) | Yes |
 | `nginx` | Nginx route regex coverage, WebSocket headers, `docker-entrypoint.sh` (`tests/integration/test_nginx_and_docker_config.py`) | No (Docker optional) |
 | `e2e_web` | Headless Chromium Playwright tests against built Flutter Web bundle (`tests/e2e_web`) | Yes |
@@ -49,13 +49,15 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
 
 ### One-time host setup (Linux / Raspberry Pi)
 
-1. Install Python 3.12+ development & test dependencies (`requirements.txt` and `requirements-dev.txt` both pin `someipy` to commit `095d168a0c3561da4648feffe5d3eecf8bcee581`, matching `srp-simulations`):
+1. Install Python 3.12+ development & test dependencies (`requirements-dev.txt` includes `requirements.txt`, which pins `someipy` to commit `095d168a0c3561da4648feffe5d3eecf8bcee581`, matching `srp-simulations`):
 
    ```bash
    python3 -m venv .venv
    .venv/bin/pip install -r requirements-dev.txt
    .venv/bin/python -m playwright install --with-deps chromium
    ```
+
+   Without Playwright's Chromium the E2E suite falls back to a system Chromium. A snap Chromium has its own `/tmp`, so if the checkout's real path (symlinks resolved) is under `/tmp`, it saves downloads where the tests cannot read them, and the CSV download test fails with `ENOENT`. To fix that, install Playwright's Chromium with the command above, or keep the checkout outside `/tmp`.
 
 2. Fetch Flutter packages (also run automatically by `make test-flutter` if `desktop/.dart_tool/package_config.json` is missing):
 
@@ -75,14 +77,17 @@ Run focused slices with `pytest -m <marker>` (or target directories directly suc
 `Makefile` automatically uses `.venv/bin/python` when `.venv` is present and falls back to `python3` (override anytime with `PYTHON=/path/to/python`).
 
 ```bash
-# Layer 1: Fast Python unit & wire-contract tests (seconds, no sockets)
+# What CI's python-unit and lint jobs run: generated files up to date, ruff, mypy, unit tests
+make check
+
+# Layer 1: Fast Python unit tests (seconds, no sockets)
 make test-unit
 
 # Layer 3: Flutter static analysis + Dart unit/widget tests
 # (automatically runs `flutter pub get` when desktop/.dart_tool/package_config.json is absent)
 make test-flutter
 
-# Layer 2: Live 17-service SOME/IP integration, API, Socket.IO, CSV, safety, nginx
+# Layer 2: Live SOME/IP integration, API, Socket.IO, CSV, safety, nginx
 make test-integration
 
 # Build the release Flutter Web bundle for E2E (same flags as desktop/Dockerfile)
@@ -99,102 +104,69 @@ make test-all
 
 ---
 
-## 3. Repository Discovery (`srp-simulations` & `system_definition`)
+## 3. Repository Discovery (`system_definition` & `srp-simulations`)
 
-The integration, contract, and E2E suites use the real SimBa board simulator (`Simba-Avionic/srp-simulations`) and canonical service schemas (`Simba-Avionic/system_definition`).
+`system_definition` is a git submodule of this repository. Fetch it with:
 
-### Standard sibling directory layout
+```bash
+git submodule update --init system_definition
+```
 
-Place all three repositories side-by-side in the same parent folder (this also matches `srp-simulations/app/settings.py`, which resolves `ROOT.parent / "system_definition/someip"`):
+The integration and E2E suites run the SimBa board simulator (`Simba-Avionic/srp-simulations`) when a checkout is found, and otherwise a built-in simulator driven by `system_definition`. They also use the built-in simulator when the definition beside `srp-simulations` has a fixed-length array struct field (`["uint8", 768]`), because `srp-simulations` cannot load one yet, and log a warning naming the `srp-simulations` directory and the definition file, struct and field; `SRP_USE_BUILTIN_SIMULATOR=1` forces the built-in simulator. With `CI=true` the array field is the only fallback allowed: a missing or outdated `srp-simulations` checkout fails unless `SRP_USE_BUILTIN_SIMULATOR=1` asks for the built-in one. `srp-simulations` reads `../system_definition`, so place it next to this repository and link the submodule beside it:
 
 ```text
 <workspace-parent>/
-├── srp-app/              # this repository
+├── srp-app/              # this repository, with the system_definition submodule
 ├── srp-simulations/      # https://github.com/Simba-Avionic/srp-simulations
-└── system_definition/    # https://github.com/Simba-Avionic/system_definition
+└── system_definition -> srp-app/system_definition
 ```
 
 ### Environment variable overrides
 
-If your checkouts or runtime output paths live in custom locations, override them via environment variables:
-
 | Environment Variable | Default Auto-Discovery | Purpose |
 |----------------------|------------------------|---------|
-| `SRP_SIMULATIONS_DIR` | `../srp-simulations` | Path to `srp-simulations` checkout launched by integration & E2E fixtures |
-| `SYSTEM_DEFINITION_DIR` | `../system_definition` (or `./system_definition` submodule if populated) | Path to `system_definition` containing `someip/**/service.json` schemas |
-| `SRP_LOGS_DIR` | `<repo>/logs` | Directory where `api/app.py` writes rotating `app_{time}.log` files (override in tests to avoid polluting `<repo>/logs`) |
+| `SRP_SIMULATIONS_DIR` | `../srp-simulations` | Path to the `srp-simulations` checkout launched by integration & E2E fixtures |
+| `SYSTEM_DEFINITION_DIR` | the `./system_definition` submodule, else `../system_definition` | Path to a `system_definition` checkout containing `someip/**/*.json` |
+| `SRP_LOGS_DIR` | `<repo>/logs` | Directory where `api/app.py` writes rotating `app_{time}.log` files (tests point it elsewhere to keep `<repo>/logs` clean) |
 | `SRP_CSV_DATA_DIR` | `<repo>/desktop/data/csv` | Directory where `api/save_to_file/router.py` reads/writes `data.csv` |
 
-In GitHub Actions (`.github/workflows/ci.yml`), all three repos are checked out as siblings under `$GITHUB_WORKSPACE` (`srp-app`, `srp-simulations`, `system_definition`) using `secrets.SIMBA_REPO_TOKEN || github.token`. On `push`, `workflow_dispatch`, and same-repo PRs, `system_definition` checkout is **required** (and `CI=true` fails loudly if schemas are missing); only external fork PRs without `SIMBA_REPO_TOKEN` allow `continue-on-error` on `system_definition` checkout in `python-unit`.
+With `CI=true` a missing `system_definition` fails the run instead of skipping the tests.
+
+In GitHub Actions (`.github/workflows/ci.yml`) the jobs that need the definition check out srp-app with the submodule (`submodules: true`), so tests use the pinned commit. The integration and E2E jobs also check out `srp-simulations` at the commit pinned by `SRP_SIMULATIONS_REF` next to `srp-app` and symlink `system_definition` beside it. The `docker-build` job builds `proxy/Dockerfile` and `desktop/Dockerfile` without pushing, so a broken Dockerfile or a `pubspec.lock` that does not match `pubspec.yaml` fails the PR instead of the release. `tests/unit/test_ci_workflows.py` checks that a CI job always builds both images without pushing, and that the desktop image builds with the Flutter version the Flutter job tests and installs packages with `--enforce-lockfile`. Both repositories are public, so no secret is needed and fork PRs run every job.
+
+Releases are gated on the same suite. Pushing a `vMAJOR.MINOR.PATCH` tag runs `.github/workflows/release-docker.yml`, which first runs the whole of `ci.yml` on the tagged commit (its `ci` job calls it through `workflow_call`, so every CI job runs, `docker-build` included). The proxy and desktop images (`:<version>`, `:v<version>` and `:latest`) are built and pushed only after every CI job passes; if one fails, no image is published. `tests/unit/test_ci_workflows.py` checks that every job that pushes an image needs the `ci` job and has no `if:` with a status function (`always()`, `!cancelled()`, `failure()`) that would let it run after CI failed.
 
 ---
 
-## 4. Known Bugs & Rewrite Safety Checklist (`XFAIL` Tracker)
+## 4. Known Gaps (`XFAIL` Tracker)
 
-The test suite encodes known operational defects and safety gaps as strict **`@pytest.mark.xfail`** tests (`xfail_strict = true` in `pyproject.toml`) so they stay visible in every CI run and automatically fail with `XPASS` as soon as the underlying bug is fixed during the ground-station rewrite.
+Known defects and safety gaps are encoded as strict `@pytest.mark.xfail` tests (`xfail_strict = true` in `pyproject.toml`), so they show up in every run and fail with `XPASS` once fixed. Do not delete one: fix the defect and turn the test into a normal passing test.
 
-**Rule for the rewrite:** Do not delete an `xfail` test — fix the underlying bug and flip the test to a strict passing assertion.
+| Area | Defect | Test | Items |
+|------|--------|------|------:|
+| Security | Actuation endpoints accept unauthenticated requests | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_should_answer_401_or_403_when_a_command_arrives_without_auth` (one per manifest method) | 18 |
+| Security | `POST /save/reset` deletes the CSV without authentication | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_should_refuse_and_keep_the_csv_when_a_reset_arrives_without_auth` | 1 |
+| Pyrotechnic safety | A bare `{}` POST fires the parachute and primer commands; the confirm dialog exists only in the UI, the backend has no interlock | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_should_reject_and_send_nothing_when_a_pyrotechnic_command_arrives_without_auth_or_interlock` (every confirmed method without input) | 3 |
 
-### Tracked `@pytest.mark.xfail` Tests (125 collected strict `XFAIL` items across 28 test functions in 7 files)
-
-| # | Area | Severity | Defect / Safety Gap | Code Location | Exact Pytest Node ID(s) | Count | Required Fix for Launch Readiness |
-|---|------|----------|---------------------|---------------|-------------------------|------:|-----------------------------------|
-| 1 | SOME/IP RPC | **Critical** | **Missing RPC timeout / `find_service()` infinite hang.** `find_service()` loops forever (`while not self.instance.service_found(): await asyncio.sleep(0.5)`) and `call_method()` has no `asyncio.wait_for` timeout. An offline ECU hangs HTTP worker requests indefinitely. | `proxy/app/services/*.py` (`find_service`, all RPC methods) | `tests/integration/test_safety_and_failure_modes.py::TestOfflineEcuFaultInjection::test_offline_ecu_should_fail_fast_with_503_or_504` | 1 | Bound service discovery wait and `call_method()` with explicit timeouts (e.g., 2–5 s), re-raise `CancelledError`, and return `503`/`504` structured errors. |
-| 2 | Security / Auth & CORS | **Critical** | **No backend authentication, destructive unauthenticated `/save/reset`, plaintext `/config.json`, & wildcard+credentials CORS.** All actuation endpoints and `POST /save/reset` accept unauthenticated HTTP requests on port `5000`; `CORSMiddleware` pairs `allow_origins=['*']` with `allow_credentials=True` (reflecting arbitrary `Origin`s); `docker-entrypoint.sh` writes `ADMIN_PASSWORD` in plaintext to `/config.json`. | `api/app.py`, `api/*/router.py`, `api/save_to_file/router.py`, `desktop/docker-entrypoint.sh`, `desktop/lib/config/admin_config.dart` | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_actuation_endpoints_should_require_auth` (`[/engineservice/setmode-payload0]`, `[/primerservice/startprime-payload1]`, `[/recoveryservice/openreefedparachute-payload2]`, `[/recoveryservice/unreefeparachute-payload3]`, `[/servoservice/setoxidizermainvalve-payload4]`, `[/secservoservice/setetanolmainvalve-payload5]`, `[/mainservice/setmode-payload6]`)<br>`tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_unauthenticated_destructive_save_reset_should_require_auth`<br>`tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_cors_should_reject_evil_origin_for_cross_origin_actuation` | 9 | Enforce server-side RBAC/token authentication on all mutating routes, remove plaintext password delivery from `/config.json`, and restrict CORS to an explicit origin allowlist. |
-| 3 | Pyrotechnic Safety | **Critical** | **Single unauthenticated void `{}` POST fires pyrotechnic recovery & primer circuits.** `RecoveryService` (`OpenReefedParachute`, `UnreefeParachute`) and `PrimerService` (`StartPrime`) transmit UDP packets on a bare `{}` request with no auth or two-step interlock. | `api/recoveryservice/router.py`, `api/primerservice/router.py` | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_pyrotechnic_endpoints_should_require_auth_or_interlock` (`[/recoveryservice/openreefedparachute-RecoveryService-OpenReefedParachute]`, `[/recoveryservice/unreefeparachute-RecoveryService-UnreefeParachute]`, `[/primerservice/startprime-PrimerService-StartPrime]`) | 3 | Require server-side authentication and explicit arming/confirmation interlocks before transmitting pyrotechnic SOME/IP commands. |
-| 4 | Input Validation | **High** | **Malformed RPC payloads return HTTP 500 and domain-invalid integers (`99`/`2`), floats (`1.5`), & bools (`True`/`False`) are silently coerced and transmitted.** Routers accept untyped `dict = Body(...)`, coerce via `int()`, and catch serialization exceptions as HTTP 500 instead of HTTP 422. | `api/engineservice/router.py`, `api/servoservice/router.py`, `api/*/router.py` | `tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_bad_input_should_return_http_422` (`[/engineservice/setmode-payload0]`..`[payload5]`, `[/servoservice/setoxidizermainvalve-payload6]`)<br>`tests/integration/test_safety_and_failure_modes.py::TestSafetyUnderLoadAndValidation::test_domain_invalid_float_and_bool_inputs_should_return_422` (`[engine-domain-invalid-99]`, `[engine-float-1.5]`, `[engine-bool-True]`, `[engine-bool-False]`, `[valve-domain-invalid-2]`, `[valve-float-1.5]`, `[valve-bool-True]`, `[valve-bool-False]`) | 15 | Validate all RPC request bodies with strict Pydantic v2 models (`StrictInt`/`IntEnum`) before calling `find_service()` so invalid payloads return `422 Unprocessable Entity`. |
-| 5 | Telemetry Freshness | **High** | **No backend stale-data or ECU-disconnect detection.** Service managers cache the last received value indefinitely (`self.<event>`) with no timestamp or SD TTL expiry, serving frozen sensor values after an ECU loses power or network link. | `proxy/app/services/*.py`, `api/*/socketio.py` | `tests/integration/test_safety_and_failure_modes.py::TestEcuDisconnectStaleTelemetry::test_disconnected_ecu_should_detect_stale_telemetry` | 1 | Track per-event receive timestamps and SD TTL liveness in managers, emitting explicit staleness/connection metadata (`stale`/`connected`/`age_ms`) or clearing expired telemetry. |
-| 6 | Wire Serialization | **High** | **Unsafe `Bool` parsing, non-binary `Bool` wire bytes, unchecked struct payload lengths, and broken `.serialize()` on structs & void payloads.** `Bool.from_json()` uses `bool()` (so `"false"`/`"0"` serialize as `True`), `Bool.deserialize()` ignores `0x02..0xFF`, `structs.py` silently truncates oversized payloads, and all 9 struct wrappers + 7 void payloads crash on `.serialize()`. | `proxy/app/dataclasses/*.py`, `proxy/app/dataclasses/structs.py`, `proxy/parsers/json_to_dataclass.py` | `tests/unit/test_someip_serialization.py::test_bool_payload_from_json_falsy_strings_should_serialize_false` (54 items: `false`/`0` × 27 Bool classes)<br>`tests/unit/test_someip_serialization.py::test_bool_deserialize_rejects_non_binary_wire_bytes` (`[\x02]`, `[\xff]`)<br>`tests/unit/test_someip_serialization.py::test_struct_oversized_payload_must_raise_value_error` (all 8 structs)<br>`tests/unit/test_someip_serialization.py::test_struct_wrapper_serialize_should_match_wire_layout` (all 9 struct event `Out` wrappers)<br>`tests/unit/test_someip_serialization.py::test_void_payload_serialize_should_return_empty_bytes` (all 7 void `In` classes) | 80 | Implement strict `Bool` parsing and `0x00`/`0x01` validation, enforce exact byte lengths in `structs.py` `deserialize()`, and implement `.serialize()` / `__len__()` on all structs and void payloads. |
-| 7 | Wire Contract Drift | **High** | **`SysStatType` drift from `system_definition`.** `SysStatType` in `structs.py` decodes 3× `Uint8` (3 bytes) while `system_definition/someip/sys_stat_service/sys_stat_data_type.json` and `srp-simulations` specify 3× `float32` (12 bytes). | `proxy/app/dataclasses/structs.py` | `tests/unit/test_system_definition_contract.py::test_structs_wire_types_and_order_match_system_definition[SysStatType]`<br>`tests/integration/test_socketio_events_someip.py::TestTelemetry17Services::test_sysstatservice_float32_contract_drift`<br>`tests/e2e_web/test_live_telemetry_e2e.py::test_sysstatservice_renders_exact_float32_telemetry_e2e` | 3 | Regenerate `SysStatType` directly from `system_definition` (3× `Float32`) and verify unit, Socket.IO, and Chromium E2E tests flip green. |
-| 8 | Wire Contract Drift | **High** | **`FcRadioService` drift from `system_definition`.** `FcRadioService` (ID `545`) only subscribes to event `32769` and is missing both GSE fill-valve methods (`SetGSEOxidizerFillValve`, `SetGSEPFSFillValve`), 3 GSE pressure/mass events (`32770`–`32772`), its FastAPI router, and router registration in `api/app.py`. | `proxy/app/services/fcradioservice.py`, `proxy/app/dataclasses/fcradioservice_dataclass.py`, `api/fcradioservice/`, `api/app.py` | `tests/unit/test_system_definition_contract.py::test_service_methods_match_system_definition[FcRadioService]`<br>`tests/unit/test_system_definition_contract.py::test_service_event_ids_match_system_definition[FcRadioService]`<br>`tests/unit/test_system_definition_contract.py::test_service_dataclass_method_wire_types_match_system_definition[FcRadioService]`<br>`tests/unit/test_system_definition_contract.py::test_service_dataclass_event_wire_types_match_system_definition[FcRadioService]`<br>`tests/unit/test_system_definition_contract.py::test_api_router_matches_service_methods_and_deserialization_classes[FcRadioService]`<br>`tests/unit/test_system_definition_contract.py::test_api_app_ast_includes_routers_for_rpc_services[FcRadioService]` | 6 | Regenerate `FcRadioService` dataclasses, manager, FastAPI router, and `api/app.py` registration from `system_definition/someip/radio_service/service.json`. |
-| 9 | Wire Contract Drift | **Medium** | **`ServoService` dropped `"Valve"` suffix on pressure-feed events.** Events `32772`/`32773` are named `newPressureFeedMainEvent` / `newPressureFeedVentEvent` instead of `newPressureFeedMainValveEvent` / `newPressureFeedVentValveEvent` from `system_definition`. | `proxy/app/services/servoservice.py`, `proxy/app/dataclasses/servoservice_dataclass.py`, `api/servoservice/socketio.py`, `desktop/lib/data/services_config.dart` | `tests/unit/test_system_definition_contract.py::test_service_dataclass_event_wire_types_match_system_definition[ServoService]`<br>`tests/unit/test_system_definition_contract.py::test_servoservice_pressure_feed_event_names_match_system_definition` | 2 | Reconcile event names across `system_definition`, generated Python modules, Socket.IO events, and Flutter UI config. |
-| 10 | Telemetry Scaling | **High** | **`EnvAppFc` board temperatures are unscaled raw values.** `EnvAppFcManager` stores raw `newBoardTempEvent_1..3` int16 values directly instead of applying `temperature_from_raw(...)` (`raw / 10.0`) like `EnvApp` and `SecEnvApp`. | `proxy/app/services/envappfc.py` | `tests/integration/test_socketio_events_someip.py::TestTelemetry17Services::test_envappfc_board_temps_should_be_si_scaled` | 1 | Apply canonical FC board temperature conversion (verified against `system_definition` & FC firmware) via declarative calibration metadata. |
-| 11 | Telemetry Recording | **High** | **4 of 17 services missing from CSV logger (including `ApogeeDetectService`).** `api/save_to_file/router.py` only registers 13 managers, omitting `ApogeeDetectServiceManager`, `FileLoggerAppManager`, `FcRadioServiceManager`, and `RadioServiceManager`. | `api/save_to_file/router.py` (`managers` list) | `tests/integration/test_csv_durability.py::TestCsvRecordingLifecycle::test_csv_includes_apogee_radio_fcradio_and_filelogger_columns` | 1 | Register all 17 service managers from a single shared service registry so flight-critical apogee & radio telemetry is never dropped from `data.csv`. |
-| 12 | CSV Integrity | **Medium** | **Duplicate CSV header written on server restart.** `first_write = True` is an in-memory flag that never inspects whether `data.csv` already exists and is non-empty, appending a second header row mid-file after a proxy restart. | `api/save_to_file/router.py` (`first_write`, `write_row_to_csv`) | `tests/integration/test_csv_durability.py::test_server_restart_with_existing_csv_does_not_duplicate_header` | 1 | Check `not os.path.exists(csv_filename) or os.path.getsize(csv_filename) == 0` under `csv_lock` before writing the header (or rotate per-session timestamped CSV files). |
-| 13 | Error Handling | **Medium** | **`api/common.py` returns implicit `None` on unexpected `MessageType`.** `process_method_result()` only handles `MessageType.RESPONSE` and `MessageType.ERROR`; any other message type falls through and returns `None`, causing FastAPI to respond `200 OK` with `null`. | `api/common.py` (`process_method_result`) | `tests/unit/test_scaling_and_parsers.py::test_process_method_result_unexpected_message_type_should_not_return_none` | 1 | Add an explicit `else:` branch returning `502 Bad Gateway` / `500 Internal Server Error` with diagnostic message type and payload details. |
-| 14 | Configuration | **Medium** | **`proxy/app/settings.py` crashes on empty-string env vars.** `_get()` treats `SD_PORT=""` as a present value and fails with `ValueError` instead of falling back to the default. | `proxy/app/settings.py` (`_get`) | `tests/unit/test_scaling_and_parsers.py::test_settings_empty_env_vars_should_fallback_to_defaults` | 1 | Treat empty/whitespace-only environment variables as unset and fall back to defaults. |
-| **Total** | | | | | **28 unique test functions across 7 files** | **125** | |
-
-### Additional Rewrite Safety Gaps (Architectural — Not Yet Covered by `@pytest.mark.xfail`)
-
-These known launch-readiness defects are documented here for the ground-station rewrite and should gain dedicated automated tests as they are implemented:
-
-| Area | Severity | Defect / Safety Gap | Code Location | Required Fix for Launch Readiness |
-|------|----------|---------------------|---------------|-----------------------------------|
-| Actuation Safety | **Critical** | **No UI confirmation dialogs, arming state machine, or ABORT-priority latch for engine/valve commands.** Clicking `EngineService.SetMode` (`ARM` / `LAUNCH`), `ServoService` / `SecServoService` valves, or `MainService` immediately fires UDP actuation packets on a single click without UI confirmation or backend state-machine arbitration (pyrotechnic `RecoveryService`/`PrimerService` interlocks are tracked in XFAIL #3 above). | `desktop/lib/widgets/method_widget.dart`, `api/engineservice/router.py`, `api/servoservice/router.py`, `api/secservoservice/router.py`, `api/mainservice/router.py` | Require explicit two-step operator confirmation in UI (while keeping `ABORT` single-click), per-service `asyncio.Lock` arbitration, and a latched `ABORT` state in the backend. |
-| Event-Loop Latency | **Medium** | **Blocking synchronous `open()` + `os.fsync()` on the `asyncio` event loop.** `write_row_to_csv()` runs synchronous file I/O and `os.fsync()` directly inside the event loop at 10 Hz (`0.1 s`), stalling SOME/IP UDP reception and Socket.IO broadcasts on Raspberry Pi SD cards. | `api/save_to_file/router.py` (`write_row_to_csv`) | Offload disk writes/fsync to a dedicated background thread (`asyncio.to_thread` / bounded queue) and keep an open file handle with periodic batched fsync. |
-| Observability | **Medium** | **Loguru `%s` format strings drop diagnostic arguments across routers and Socket.IO handlers.** `api/common.py`, `proxy/parsers/gen_api.py`, and generated routers/Socket.IO modules pass printf `%s` strings to `loguru` (which expects `{}`), silently dropping RPC results, hex payloads, and return codes. | `api/common.py`, `proxy/parsers/gen_api.py`, `api/*/{router,socketio}.py` | Convert all `%s` format calls to `{}` and add a unit regression test asserting zero literal `%s` in captured Loguru records. |
+Fixed by the generated rewrite, and now ordinary tests: fail-fast 503 for an offline ECU, strict input validation (422), bool and payload-length checks in the codec, `SysStatType` as 3 × float32, the FcRadioService GSE methods and events, the ServoService event names, EnvAppFc board temperature scaling, a CSV column for every event, no duplicate CSV header after a restart, an empty environment variable (`SD_PORT=""`) falling back to `config.json` instead of crashing `proxy/app/settings.py`, event values cleared while their ECU is not offered (StopOffer or SD TTL lapsed) instead of the last value being served as live, an event value cleared once it is older than its `max_age_ms` in `srp_app.json` while the ECU keeps offering (a silent ECU, `TestSilentEcuStaleTelemetry`), and commands refused from a web page on another origin (CORS limited to `CORS_ALLOWED_ORIGINS`, 403 for a command or `/save/*` request whose `Origin` is not allowed, DNS rebinding included, and 415 for a command body not sent as `application/json`, which a browser would send cross-origin without a preflight).
 
 ---
 
-## 5. Extending Tests When Adding the 9 Flight Computer Services to the UI
+## 5. Adding or Changing a Service
 
-Currently, all **17 SOME/IP services** are active in `api/app.py` and routed in `desktop/nginx/nginx.conf.template`, while `desktop/lib/data/services_config.dart` only exposes the **8 Engine / GSE services** in the Flutter UI:
+Services, methods and events come from `system_definition` and `srp_app.json` (see [codegen.md](codegen.md)); no test lists them by hand except where a literal is the point:
 
-- **Already in UI (8):** `EngineService`, `EnvApp`, `ServoService`, `FileLoggerApp`, `SecServoService`, `SysStatService`, `SecEnvApp`, `PrimerService`
-- **Pending UI integration (9 Flight Computer services):**
-  1. `FcRadioService` (ID `545`)
-  2. `RadioService` (ID `530`)
-  3. `EnvAppFc` (ID `529`)
-  4. `FcSysStatService` (ID `523`)
-  5. `FcFileLoggerApp` (ID `531`)
-  6. `GPSService` (ID `519`)
-  7. `MainService` (ID `521`)
-  8. `RecoveryService` (ID `520`)
-  9. `ApogeeDetectService` (ID `555`)
+- Unit: add a row to the table test in `tests/unit/test_codegen_*.py` for each new rule.
+- Integration and E2E: cases are built from `generated/system.json`, so a new, renamed or removed method or event needs no test edit. `tests/manifest_helpers.py` gives every event a distinct sample value (`telemetry_samples`) and computes what the backend must serve from the manifest (divisor, struct fields, fixed-length arrays; a 64-bit integer is sampled past 32 bits), and what a form method is sent and logs (`form_sample`), checked in `tests/unit/test_manifest_helpers.py`; a test of a generic behaviour picks its subject with `first_sample` or `required` only when `srp_app.json` names that kind of member (scaled events, two-way valves, buttons methods, confirmed commands, ABORT); without one the test fails with a message saying so, and never skips or passes without checking anything. A behaviour of a type the definition may drop entirely (bool events, plain integer events, a bool inside a struct) is tested on synthetic subjects instead: in unit (`tests/unit/test_codec.py`, `tests/unit/test_csv_router.py`) and in integration on a service the test adds to a copy of the definition (`tests/integration/test_definition_only_change.py`). Removing every bool event and a plain integer event from the definition keeps every suite green. The same module builds every command (`method_calls`, `method_path`, `method_payload`) and the call the simulator must log for it (`ecu_call`), for the API, safety and E2E tests alike. In the live telemetry E2E, an event with a hand-picked value in `tests/e2e_web/conftest.py` must render exactly as pinned in `PINNED_TELEMETRY_EXPECTATIONS` next to it; any other event gets its sample value and must render some value.
+- `tests/unit/test_app.py` checks the wiring of the real app in-process, without sockets: every Socket.IO poll is answered with the value of its own service (scaled), every CSV cell sits under its own column with its exact text, an unreachable ECU gives 503 with `sent: false`, a command the ECU never confirms gives 504 with `sent: true`, and each service subscribes to its own eventgroup.
+- A test may name a service member only when `srp_app.json` names it too (ABORT, the confirm dialogs), so renaming that member fails `make generate` first, with a clear error.
+- Safety-relevant overlay content is written out as literals once, in `tests/unit/test_system_definition_contract.py`, so a change to `srp_app.json` cannot quietly weaken it: the confirmed commands (`CONFIRMED_COMMANDS`) and the scaled events with their divisors and units (`SCALED_EVENTS`).
+- Rebuild the web bundle (`make build-web-e2e`) before running the E2E suite.
 
-When wiring each Flight Computer service (or a redesigned operator dashboard) into the Flutter UI during the rewrite, extend tests across all four layers:
+### What a definition change needs from a person
 
-1. **Wire & Contract (`tests/unit`):**
-   - Verify the service's `service_id`, method IDs, event IDs, and struct byte layouts match `system_definition/someip/fc/.../service.json` (note: `FcRadioService`, ID `545`, lives at `system_definition/someip/radio_service/service.json`).
-   - Add unit tests for any sensor scaling or unit conversions (e.g., `EnvAppFc` temperatures, `GPSService` coordinates, `RecoveryService` / `MainService` state enums).
-2. **Backend Integration & CSV (`tests/integration`):**
-   - Confirm `srp-simulations` offers the service and `api.app` delivers every event over its Socket.IO namespace (`/<servicename>`) and every method over REST (`POST /<servicename>/<method>`).
-   - Confirm the service's telemetry columns appear in `/save/data` and survive `/save/start` -> `/save/stop` -> `/save/download`.
-   - For hazardous FC commands (`MainService`, `RecoveryService`, GSE fill valves on `FcRadioService`), add safety tests verifying auth, input validation, and interlock/timeout behavior.
-3. **Flutter Unit & Widget Tests (`desktop/test`):**
-   - Add the service entry to `desktop/lib/data/services_config.dart` (or the new typed service registry) and assert `serviceDefinitions` covers all expected service IDs, method names, and event names.
-   - Add widget tests verifying read-only mode disables actuation controls, admin mode requires confirmation for hazardous actions, and live/stale formatting renders struct payloads cleanly (e.g., `BME280`, `IMU`, `GPS`, `RadioDataType`).
-4. **Playwright Full-Stack E2E (`tests/e2e_web`) & Nginx (`nginx-validate`):**
-   - Verify the service namespace is present in `desktop/nginx/nginx.conf.template` (and passes `nginx -t`).
-   - Rebuild the web bundle (`make build-web-e2e`) and add a Playwright assertion verifying real simulated events from `srp-simulations` render in the browser DOM and method invocations round-trip cleanly through Nginx -> FastAPI -> SOME/IP -> simulator.
+Nothing in the tests. A new, renamed or removed service, method, event, struct field or type keeps `make generate`, `make generate-check`, the Flutter checks, the web build and every Python suite green without a test edit, because the tests read their cases, sample values and expected values from `generated/system.json` (`tests/unit/test_system_definition_contract.py` checks the manifest against the raw definition files). An event whose hand-picked E2E value no longer fits its type or fields gets its generated sample instead (`PINNED_EVENTS`). One change still needs a person:
+
+| Change | What fails | What to edit |
+|---|---|---|
+| Rename or removal of a member `srp_app.json` names (a confirmed command, a scaled event, ABORT) | `make generate`, with an error naming the overlay entry | `srp_app.json`, then `CONFIRMED_COMMANDS` or `SCALED_EVENTS` in `tests/unit/test_system_definition_contract.py` if the safety content changed. |
